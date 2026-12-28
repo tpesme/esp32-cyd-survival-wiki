@@ -1,0 +1,25 @@
+name: Compiler le firmware FR-EN
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Ajouter le choix de langue
+        run: git apply --verbose bascule-fr-en.patch
+      - name: Compiler (ecran 3,5 pouces)
+        run: |
+          pip install platformio esptool
+          pio run -d firmware -e survival-wiki-35
+      - name: Assembler en un seul fichier
+        run: |
+          B=firmware/.pio/build/survival-wiki-35
+          A=$(find ~/.platformio/packages -name boot_app0.bin | head -1)
+          python -m esptool --chip esp32 merge_bin -o survival-wiki-fr-en-35.bin \
+            0x1000 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$A" 0x10000 $B/firmware.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: survival-wiki-fr-en-35.bin
