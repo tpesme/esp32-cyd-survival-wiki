@@ -1,5 +1,5 @@
 diff --git a/firmware/src/doc.cpp b/firmware/src/doc.cpp
-index 7b28155..0762563 100644
+index 7b28155..8f4200b 100644
 --- a/firmware/src/doc.cpp
 +++ b/firmware/src/doc.cpp
 @@ -6,6 +6,7 @@
@@ -23,7 +23,7 @@ index 7b28155..0762563 100644
      // unknown multi-byte character: skip it, show '?'
      int n = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 1;
      s[w++] = '?';
-@@ -128,15 +135,22 @@ static void stripInline(char *s, int &len) {
+@@ -128,15 +135,23 @@ static void stripInline(char *s, int &len) {
  
  bool Doc::load(const char *path, bool markdown) {
    free();
@@ -42,9 +42,10 @@ index 7b28155..0762563 100644
 -  if (!buf) { f.close(); return false; }
 -  len = f.read((uint8_t *)buf, MAX_DOC_BYTES);
 -  f.close();
-+    if (!buf) buf = (char *)malloc(MAX_DOC_BYTES + 1);
-+    if (!buf) { f.close(); return false; }
 +    size_t want = f.size() < MAX_DOC_BYTES ? f.size() : MAX_DOC_BYTES;
++    if (buf) ::free(buf);
++    buf = (char *)malloc(want + 1);          // only what this page needs: easier to find with a phone connected
++    if (!buf) { f.close(); return false; }
 +    len = f.read((uint8_t *)buf, want);
 +    ok = len == (int)want;                                       // a short read is a failed read
 +    f.close();
@@ -53,7 +54,7 @@ index 7b28155..0762563 100644
    if (len < 0) len = 0;
    buf[len] = 0;
    docSanitize(buf, len);
-@@ -173,6 +187,12 @@ static const char *slice(const char *b, int start, int n) {
+@@ -173,6 +188,12 @@ static const char *slice(const char *b, int start, int n) {
    return tmp;
  }
  
@@ -66,7 +67,7 @@ index 7b28155..0762563 100644
  void Doc::wrap(int start, int end, int x0, int width, uint8_t style) {
    setStyleFont(style);
    int lh = lineHeight(style);
-@@ -226,6 +246,7 @@ void Doc::wrap(int start, int end, int x0, int width, uint8_t style) {
+@@ -226,6 +247,7 @@ void Doc::wrap(int start, int end, int x0, int width, uint8_t style) {
  }
  
  void Doc::layout(bool markdown) {
@@ -74,7 +75,7 @@ index 7b28155..0762563 100644
    items.clear();
    items.reserve(160);
    cursorY = 8;
-@@ -347,7 +368,27 @@ static bool jpgOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp)
+@@ -347,7 +369,27 @@ static bool jpgOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp)
    return true;
  }
  
@@ -102,7 +103,7 @@ index 7b28155..0762563 100644
    tft.fillRect(0, 0, SCR_W, CONTENT_H, C_BG);
    if (!buf) return;
    tft.setTextDatum(TL_DATUM);
-@@ -392,7 +433,7 @@ void Doc::draw(int scroll) {
+@@ -392,7 +434,7 @@ void Doc::draw(int scroll) {
            TJpgDec.setJpgScale(sc);
            TJpgDec.setCallback(jpgOut);
            jpgClipBottom = CONTENT_H;
@@ -507,7 +508,7 @@ index 0000000..058a021
 +  return p;
 +}
 diff --git a/firmware/src/main.cpp b/firmware/src/main.cpp
-index 2e88f9e..a378389 100644
+index 2e88f9e..541ce14 100644
 --- a/firmware/src/main.cpp
 +++ b/firmware/src/main.cpp
 @@ -10,6 +10,7 @@
@@ -577,7 +578,7 @@ index 2e88f9e..a378389 100644
  static Doc doc;
  static WifiConfig wcfg;
  
-@@ -68,6 +114,8 @@ static bool kbShift = false;
+@@ -68,11 +114,14 @@ static bool kbShift = false;
  static int mapZ = 13, mapMinZ = 8, mapMaxZ = 16;   // current / allowed zoom levels
  static int32_t mapCx = 0, mapCy = 0;                // map centre, in world pixels at zoom mapZ
  static bool mapReady = false;                       // /maps/center.txt was found
@@ -586,7 +587,13 @@ index 2e88f9e..a378389 100644
  static uint32_t ledOffMs = 0;        // green "message received" blink
  static int goodboyIdx = -1;         // index of the hidden "goodboy" category, -1 if absent
  static uint32_t lastTouchMs = 0, lastStatusMs = 0;
-@@ -83,7 +131,7 @@ enum BtnId : uint16_t {
+ static void startMesh();             // (re)start mesh messaging on the right radio channel (defined below)
+ static void saveBackup();            // settings backup to the SD card (defined below)
++static uint32_t backupAt = 0;        // a delayed backup is waiting (0 = none)
+ static void restoreBackup();
+ static void redraw();
+ static int lastClients = -1;
+@@ -83,7 +132,7 @@ enum BtnId : uint16_t {
    B_WIFI_TOGGLE, B_BRIGHT_DN, B_BRIGHT_UP, B_TIMEOUT, B_INVERT, B_CALIB, B_RETRY,
    B_LIGHT, B_NIGHT, B_BACKUP_SAVE, B_BACKUP_LOAD,
    B_MESH, B_MESH_TOGGLE, B_MESH_QUICK, B_MESH_TYPE, B_MESH_NAME, B_MESH_NEAR, B_RADAR, B_GPS_SHARE, B_KB_DEL, B_KB_SHIFT, B_KB_SEND, B_MAP, B_MAP_IN, B_MAP_OUT, B_TRIAGE, B_MAP_ME, B_MAP_MARK, B_MAP_PTS, B_WP_DEL, B_WP_CLEAR, B_TRK_CLEAR,
@@ -595,7 +602,7 @@ index 2e88f9e..a378389 100644
    B_QUICK_BASE = 80,           // 80..89: quick messages
    B_TRI_BASE = 90,             // 90..94: triage answers
    B_TILE = 100, B_ROW = 200,
-@@ -142,12 +190,16 @@ static int splitTabs(const String &line, String *out, int maxParts) {
+@@ -142,12 +191,16 @@ static int splitTabs(const String &line, String *out, int maxParts) {
  }
  
  static String readLine(File &f) {
@@ -612,7 +619,7 @@ index 2e88f9e..a378389 100644
    if (tft.textWidth(s) <= maxW) return s;
  #ifdef LANG_TH
    if (l10nHas(s.c_str())) {                          // Thai: shorten a whole letter cluster at a time, never half a character
-@@ -204,49 +256,51 @@ static void loadConfig() {
+@@ -204,49 +257,51 @@ static void loadConfig() {
    f.close();
  }
  
@@ -696,7 +703,7 @@ index 2e88f9e..a378389 100644
  }
  
  static void loadLibraryList() {
-@@ -618,7 +672,7 @@ static void openArticle(const Entry &e) {
+@@ -618,7 +673,7 @@ static void openArticle(const Entry &e) {
    btns.clear();
    drawHeader(e.title, true);
    showLoading("Loading...");
@@ -705,7 +712,7 @@ index 2e88f9e..a378389 100644
    if (!doc.load(path.c_str(), true)) {
      showLoading("Could not open this article.");
    } else {
-@@ -700,7 +754,7 @@ static void drawWifi() {
+@@ -700,7 +755,7 @@ static void drawWifi() {
    lastClients = webClientCount();
  }
  
@@ -714,7 +721,21 @@ index 2e88f9e..a378389 100644
  
  static void drawSettingRow(int y, const char *name, const String &value) {
    int rh = settingRowH();
-@@ -744,6 +798,10 @@ static void drawSettings() {
+@@ -715,6 +770,13 @@ static void drawSettingRow(int y, const char *name, const String &value) {
+   tft.drawFastHLine(8, y + rh - 1, SCR_W - 16, C_LINE);
+ }
+ 
++// Counting free space can scan the whole card, so it is done once per start.
++void sdSpaceMB(uint32_t &total, uint32_t &used) {
++  static uint32_t t = 0, u = 0;
++  if (!t) { u = SD.usedBytes() / (1024 * 1024); t = SD.totalBytes() / (1024 * 1024); }
++  total = t; used = u;
++}
++
+ static void drawSettings() {
+   btns.clear();
+   tft.fillScreen(C_BG);
+@@ -744,6 +806,10 @@ static void drawSettings() {
    y += rowStep;
  #endif
  
@@ -725,7 +746,14 @@ index 2e88f9e..a378389 100644
    drawSettingRow(y, "Touch calibration", "");
    addBtn(SCR_W - btnW - 6, y + 2, btnW, btnH, B_CALIB, "Redo");
    y += rowStep;
-@@ -761,13 +819,13 @@ static void drawSettings() {
+@@ -756,22 +822,30 @@ static void drawSettings() {
+   tft.setTextFont(SCR_W < 300 ? 1 : 2);
+   tft.setTextDatum(TL_DATUM);
+   tft.setTextColor(C_MUTED);
+-  uint32_t totalMB = SD.totalBytes() / (1024 * 1024), usedMB = SD.usedBytes() / (1024 * 1024);
++  uint32_t totalMB, usedMB;
++  sdSpaceMB(totalMB, usedMB);
+   int lineH = (SCR_W < 300 ? 12 : 18);
    int shownCats = nCats - (goodboyIdx >= 0 ? 1 : 0);
    tft.drawString("Survival Wiki " FW_VERSION " (" BOARD_NAME ")", 12, y);
    tft.drawString(String(nArticles) + " articles in " + shownCats + " categories", 12, y + lineH);
@@ -741,7 +769,18 @@ index 2e88f9e..a378389 100644
    }
    FootDef f[] = {{B_BACK, "Back", I_LEFT, true}};
    drawFooter(f, 1);
-@@ -948,7 +1006,7 @@ static double geoBearing(double la1, double lo1, double la2, double lo2) {   //
+ }
++static void showBrightness(uint16_t pressed) {
++  int y = CONTENT_Y + 2, rh = settingRowH(), btnW = (SCR_W < 300) ? 80 : 98;
++  tft.fillRect(SCR_W - btnW - 74, y + 2, 62, rh - 4, C_BG);
++  drawSettingRow(y, "", String(brightness * 100 / 255) + "%");
++  for (const Btn &b : btns) if (b.id == pressed) drawButton(b, false);
++}
++
+ static void drawNoSD() {
+   btns.clear();
+   tft.fillScreen(C_BG);
+@@ -948,7 +1022,7 @@ static double geoBearing(double la1, double lo1, double la2, double lo2) {   //
    return b < 0 ? b + 360 : b;
  }
  static String compass8(double b) {
@@ -750,7 +789,7 @@ index 2e88f9e..a378389 100644
    return N[(int)((b + 22.5) / 45) % 8];
  }
  static String metersText(double m) { return m < 1000 ? String((int)m) + " m" : String(m / 1000.0, m < 10000 ? 1 : 0) + " km"; }
-@@ -1093,13 +1151,19 @@ static void mapPxToLatLon(int32_t px, int32_t py, int z, double &lat, double &lo
+@@ -1093,13 +1167,19 @@ static void mapPxToLatLon(int32_t px, int32_t py, int z, double &lat, double &lo
  static bool mapLoadCenter() {
    mapReady = false;
    if (!sdUp) return false;
@@ -775,7 +814,7 @@ index 2e88f9e..a378389 100644
    mapMinZ = constrain(zmin, 0, 18);
    mapMaxZ = constrain(zmax, mapMinZ, 18);
    mapZ = constrain(z, mapMinZ, mapMaxZ);
-@@ -1127,7 +1191,7 @@ static int wpMax() { return min<int>(16, ROWS_PER_PAGE); }
+@@ -1127,7 +1207,7 @@ static int wpMax() { return min<int>(16, ROWS_PER_PAGE); }
  static void wpLoad() {
    nWps = 0;
    if (!sdUp) return;
@@ -784,7 +823,7 @@ index 2e88f9e..a378389 100644
    if (!f) return;
    while (f.available() && nWps < wpMax()) {
      String l = readLine(f);
-@@ -1141,13 +1205,17 @@ static void wpLoad() {
+@@ -1141,13 +1221,17 @@ static void wpLoad() {
    f.close();
  }
  
@@ -808,7 +847,7 @@ index 2e88f9e..a378389 100644
  }
  
  static void trkLoad() {
-@@ -1156,6 +1224,7 @@ static void trkLoad() {
+@@ -1156,6 +1240,7 @@ static void trkLoad() {
    if (!sdUp) return;
    File f = SD.open("/maps/track.csv", FILE_READ);
    if (!f) return;
@@ -816,7 +855,7 @@ index 2e88f9e..a378389 100644
    while (f.available()) {
      String l = readLine(f);
      float a, b;
-@@ -1185,8 +1254,13 @@ static void trkLoop(uint32_t now) {
+@@ -1185,8 +1270,13 @@ static void trkLoop(uint32_t now) {
    if (sdUp) {
      File f = SD.open("/maps/track.csv", FILE_APPEND);
      if (f) {
@@ -831,7 +870,7 @@ index 2e88f9e..a378389 100644
      }
    }
  }
-@@ -1248,31 +1322,101 @@ static void mapDrawOverlays() {
+@@ -1248,31 +1338,101 @@ static void mapDrawOverlays() {
  }
  
  static int mapClipX0, mapClipY0, mapClipX1, mapClipY1;
@@ -938,7 +977,7 @@ index 2e88f9e..a378389 100644
    mapDrawOverlays();
    // crosshair at the centre and the centre's coordinates
    int cx = SCR_W / 2, cy = CONTENT_Y + CONTENT_H / 2;
-@@ -1295,6 +1439,13 @@ static void drawMap() {
+@@ -1295,6 +1455,13 @@ static void drawMap() {
    btns.clear();
    tft.fillScreen(C_BG);
    drawHeader("Map", true);
@@ -952,7 +991,7 @@ index 2e88f9e..a378389 100644
    if (!mapReady) {
      tft.setTextFont(2);
      tft.setTextDatum(MC_DATUM);
-@@ -1307,26 +1458,22 @@ static void drawMap() {
+@@ -1307,26 +1474,22 @@ static void drawMap() {
    } else {
      mapDrawTiles();
    }
@@ -982,7 +1021,7 @@ index 2e88f9e..a378389 100644
      dragging = false;
      int dx = lx - sx, dy = ly - sy;
      if (abs(dx) + abs(dy) < 8 || !mapReady) return;
-@@ -1349,6 +1496,9 @@ static void drawTriage() {
+@@ -1349,6 +1512,9 @@ static void drawTriage() {
    tft.setTextColor(C_TEXT);
    // wrap the question on word boundaries
    String q = nd.q, line;
@@ -992,7 +1031,7 @@ index 2e88f9e..a378389 100644
    int y = CONTENT_Y + 8, lines = 0;
    while (q.length() && lines < 3) {
      int sp = q.indexOf(' ');
-@@ -1371,7 +1521,7 @@ static void drawTriage() {
+@@ -1371,7 +1537,7 @@ static void drawTriage() {
  }
  
  static String triTitle(const String &id) {
@@ -1001,7 +1040,7 @@ index 2e88f9e..a378389 100644
    String title = id;
    if (!f) return title;
    while (f.available()) {
-@@ -1411,7 +1561,7 @@ static String wpInfo(const Waypoint &w) {
+@@ -1411,7 +1577,7 @@ static String wpInfo(const Waypoint &w) {
      snprintf(b, sizeof(b), "%s  %.4f, %.4f", w.name, w.lat, w.lon);
    } else {
      double d = geoDistM(g.lat, g.lon, w.lat, w.lon), br = geoBearing(g.lat, g.lon, w.lat, w.lon);
@@ -1010,7 +1049,7 @@ index 2e88f9e..a378389 100644
      const char *dir = DIR[((int)((br + 22.5) / 45.0)) & 7];
      if (d < 1000) snprintf(b, sizeof(b), "%s  %d m %s", w.name, (int)d, dir);
      else snprintf(b, sizeof(b), "%s  %.1f km %s", w.name, d / 1000.0, dir);
-@@ -1467,8 +1617,8 @@ static void wpMark() {
+@@ -1467,8 +1633,8 @@ static void wpMark() {
      Waypoint &w = wps[nWps++];
      snprintf(w.name, sizeof(w.name), "WP%d", next);
      w.lat = lat; w.lon = lon;
@@ -1021,7 +1060,7 @@ index 2e88f9e..a378389 100644
    }
    mapToastMs = millis();
    mapDrawTiles();
-@@ -1503,7 +1653,7 @@ static String fmtDistImp(double m) {
+@@ -1503,7 +1669,7 @@ static String fmtDistImp(double m) {
    return String(b);
  }
  static const char *cardinal(double deg) {
@@ -1030,7 +1069,50 @@ index 2e88f9e..a378389 100644
    return D[((int)((deg + 22.5) / 45.0)) & 7];
  }
  
-@@ -2052,7 +2202,7 @@ static bool loadTouchCal() {
+@@ -1796,11 +1962,33 @@ static void clockSave() {
+   prefs.putChar("tz", tzHours); prefs.putBool("tzauto", tzAuto); prefs.putBool("dst", tzDst); prefs.putBool("h24", clock24);
+ }
+ 
++// A number that changes when what the Go to / Near / Radar screens show changes.
++static uint32_t liveSig() {
++  uint32_t h = 2166136261u;
++  auto mix = [&](int32_t v) { h = (h ^ (uint32_t)v) * 16777619u; };
++  mix(screen); mix(gotoIdx); mix(nWps); mix(gpsShare); mix(webRunning());
++  GpsFix g = gpsGet();
++  mix(g.valid);
++  if (g.valid) { mix(lround(g.lat * 1e5)); mix(lround(g.lon * 1e5)); mix((int)g.courseDeg); mix(g.speedKmh >= 2.0f); }
++  if (screen == SC_NEAR || screen == SC_RADAR) {
++    MeshPeer pl[8];
++    int n = meshPeerList(pl, 8);
++    mix(n);
++    for (int i = 0; i < n; i++) {
++      for (const char *c = pl[i].name; *c; c++) mix(*c);
++      mix(pl[i].rssi); mix(pl[i].ageS / 10); mix(pl[i].hasPos);
++      if (pl[i].hasPos) { mix(lround(pl[i].lat * 1e5)); mix(lround(pl[i].lon * 1e5)); }
++    }
++  }
++  return h;
++}
++static uint32_t lastLiveSig = 0;
++
+ static void geoRefresh() {                           // called about once a second while one of these screens is showing
+   switch (screen) {
+     case SC_WHERE: updateWhere(); break;
+     case SC_LOST: updateLost(); break;
+-    case SC_GOTO: updateGoto(); break;
++    case SC_GOTO: { uint32_t s = liveSig(); if (s != lastLiveSig) { lastLiveSig = s; updateGoto(); } break; }
+     case SC_CLOCK: updateClock(); break;
+     case SC_TRIP: updateTrip(); break;
+     default: break;
+@@ -1886,6 +2074,7 @@ static String alarmLabel() {
+   return String("Sunset alarm: ") + String(TB_MIN[tbIdx]) + " min before";
+ }
+ static void drawAlarm() {
++  btns.clear();                                      // or taps would hit the screen underneath
+   btns.clear();
+   uint16_t red = NC(tft.color565(170, 30, 30));
+   tft.fillScreen(red);
+@@ -2052,7 +2241,7 @@ static bool loadTouchCal() {
  }
  #else
  static void touchBegin() {}
@@ -1039,7 +1121,7 @@ index 2e88f9e..a378389 100644
  static bool touchHeld() { return tft.getTouchRawZ() > 500; }
  static bool loadTouchCal() {
    uint16_t cal[5];
-@@ -2081,7 +2231,7 @@ static bool startSD() {
+@@ -2081,7 +2270,7 @@ static bool startSD() {
    if (sdUp) return true;
    sdSPI.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
    for (int i = 0; i < 3; i++) {
@@ -1048,7 +1130,7 @@ index 2e88f9e..a378389 100644
      delay(200);
    }
    return false;
-@@ -2251,6 +2401,7 @@ static void saveBackup() {
+@@ -2251,6 +2440,7 @@ static void saveBackup() {
    f.printf("bright=%u\n", brightness);
    f.printf("tmo=%u\n", timeoutIdx);
    f.printf("inv=%d\n", invertColors ? 1 : 0);
@@ -1056,7 +1138,7 @@ index 2e88f9e..a378389 100644
    f.printf("wifi=%d\n", wifiOn ? 1 : 0);
    f.printf("night=%d\n", nightAuto ? 1 : 0);
    f.printf("mesh=%d\n", meshEnabled ? 1 : 0);
-@@ -2275,6 +2426,7 @@ static void restoreBackup() {
+@@ -2275,6 +2465,7 @@ static void restoreBackup() {
      if (l.isEmpty() || l[0] == '#' || eq < 0) continue;
      String k = l.substring(0, eq), v = l.substring(eq + 1);
      if (k == "bright") prefs.putUChar("bright", constrain(v.toInt(), 20, 255));
@@ -1064,7 +1146,7 @@ index 2e88f9e..a378389 100644
      else if (k == "tmo") prefs.putUChar("tmo", v.toInt() % 5);
      else if (k == "inv") prefs.putBool("inv", v.toInt() != 0);
      else if (k == "wifi") prefs.putBool("wifi", v.toInt() != 0);
-@@ -2342,7 +2494,7 @@ static void onButton(uint16_t id) {
+@@ -2342,7 +2533,7 @@ static void onButton(uint16_t id) {
    if (id >= B_TRI_BASE && id < B_TRI_BASE + 5) { triPick(id - B_TRI_BASE); return; }
    if (id >= B_QUICK_BASE && id < B_QUICK_BASE + 10) {  // quick message
      static const char *QUICK[] = {"OK", "Need help", "Heading out", "At camp", "Water found", "Come to me"};
@@ -1073,15 +1155,21 @@ index 2e88f9e..a378389 100644
      screen = SC_MESH;
      redraw();
      return;
-@@ -2510,6 +2662,7 @@ static void onButton(uint16_t id) {
-     case B_BRIGHT_UP: brightness = min(255, brightness + 30); setBacklight(nightNow ? min<int>(brightness, 25) : brightness); prefs.putUChar("bright", brightness); saveBackup(); redraw(); break;
+@@ -2506,10 +2697,11 @@ static void onButton(uint16_t id) {
+       startMesh();
+       redraw();
+       break;
+-    case B_BRIGHT_DN: brightness = max(20, brightness - 30); setBacklight(nightNow ? min<int>(brightness, 25) : brightness); prefs.putUChar("bright", brightness); saveBackup(); redraw(); break;
+-    case B_BRIGHT_UP: brightness = min(255, brightness + 30); setBacklight(nightNow ? min<int>(brightness, 25) : brightness); prefs.putUChar("bright", brightness); saveBackup(); redraw(); break;
++    case B_BRIGHT_DN: brightness = max(20, brightness - 30); setBacklight(nightNow ? min<int>(brightness, 25) : brightness); prefs.putUChar("bright", brightness); backupAt = millis() + 1500; showBrightness(id); break;
++    case B_BRIGHT_UP: brightness = min(255, brightness + 30); setBacklight(nightNow ? min<int>(brightness, 25) : brightness); prefs.putUChar("bright", brightness); backupAt = millis() + 1500; showBrightness(id); break;
      case B_TIMEOUT: timeoutIdx = (timeoutIdx + 1) % 5; prefs.putUChar("tmo", timeoutIdx); saveBackup(); redraw(); break;
      case B_INVERT: invertColors = !invertColors; tft.invertDisplay(invertColors); prefs.putBool("inv", invertColors); saveBackup(); redraw(); break;
 +    case B_LANG: gFr = !gFr; prefs.putBool("fr", gFr); loadCatalog(); saveBackup(); redraw(); break;
      case B_CALIB: calibrateTouch(); saveBackup(); redraw(); break;
      case B_RETRY: startup(); break;
    }
-@@ -2581,6 +2734,7 @@ void setup() {
+@@ -2581,6 +2773,7 @@ void setup() {
      if (!prefs.isKey("bright")) prefs.putUChar("bright", 200);
    }
    brightness = prefs.getUChar("bright", 200);
@@ -1089,7 +1177,7 @@ index 2e88f9e..a378389 100644
    timeoutIdx = prefs.getUChar("tmo", 2) % 5;
    invertColors = prefs.getBool("inv", false);
    wifiOn = prefs.getBool("wifi", true);
-@@ -2616,6 +2770,16 @@ void setup() {
+@@ -2616,6 +2809,16 @@ void setup() {
    tft.drawString("offline field reference", SCR_W / 2, splashCenter + (SCR_W < 300 ? 56 : 80));
    tft.drawString("hold screen to calibrate touch", SCR_W / 2, SCR_H - (SCR_W < 300 ? 24 : 40));
  
@@ -1106,7 +1194,7 @@ index 2e88f9e..a378389 100644
    touchBegin();
    bool haveCal = loadTouchCal();
    delay(1500);
-@@ -2623,6 +2787,11 @@ void setup() {
+@@ -2623,6 +2826,11 @@ void setup() {
    if (!haveCal || touchHeld()) { calibrateTouch(); justCalibrated = true; }
  
    startup();
@@ -1118,7 +1206,7 @@ index 2e88f9e..a378389 100644
    if (justCalibrated) saveBackup();
    lastTouchMs = millis();
  }
-@@ -2695,6 +2864,7 @@ void loop() {
+@@ -2695,6 +2903,7 @@ void loop() {
    if (screen == SC_MAP) mapTouch(down, tx, ty);
  
    if (down && !wasDown) {
@@ -1126,16 +1214,21 @@ index 2e88f9e..a378389 100644
      lastTouchMs = now;
      if (sleeping) {               // first tap only wakes the screen
        sleeping = false;
-@@ -2705,6 +2875,8 @@ void loop() {
+@@ -2704,7 +2913,12 @@ void loop() {
+     }
    }
    if (down) lastTouchMs = now;
-   wasDown = down;
+-  wasDown = down;
++  static uint8_t ups = 0;
++  if (down) { wasDown = true; ups = 0; }
++  else if (++ups >= 2) wasDown = false;
++  if (backupAt && !down && (int32_t)(now - backupAt) >= 0) { backupAt = 0; saveBackup(); }
 +  if (gRetap) { gRetap = false; wasDown = false; }
 +  else if (mapDirty && screen == SC_MAP && !down && !sleeping) mapDrawTiles();
  
    if (screen == SC_LIGHT) { lastTouchMs = now; lightLoop(now); }   // flashlight keeps the screen awake
    nightLoop(now);
-@@ -2738,7 +2910,7 @@ void loop() {
+@@ -2738,13 +2952,13 @@ void loop() {
        if (fg.valid) {
          int32_t fx, fy;
          mapLatLonToPx(fg.lat, fg.lon, mapZ, fx, fy);
@@ -1144,6 +1237,32 @@ index 2e88f9e..a378389 100644
        }
      }
    }
+   if (screen == SC_RADAR && !sleeping) {               // keep the radar live
+     static uint32_t radarMs = 0;
+-    if (now - radarMs > 2000) { radarMs = now; drawRadar(); }
++    if (now - radarMs > 2000) { radarMs = now; uint32_t s = liveSig(); if (s != lastLiveSig) { lastLiveSig = s; drawRadar(); } }
+   }
+ 
+   meshLoop();
+@@ -2765,7 +2979,7 @@ void loop() {
+   if (ledOffMs && (int32_t)(now - ledOffMs) >= 0) { digitalWrite(PIN_LED_G, HIGH); ledOffMs = 0; }
+   if (screen == SC_NEAR && !sleeping) {                // keep the signal bars live
+     static uint32_t nearMs = 0;
+-    if (now - nearMs > 2000) { nearMs = now; drawNear(); }
++    if (now - nearMs > 2000) { nearMs = now; uint32_t s = liveSig(); if (s != lastLiveSig) { lastLiveSig = s; drawNear(); } }
+   }
+ 
+   uint16_t tmo = TIMEOUTS_S[timeoutIdx];
+@@ -2784,5 +2998,8 @@ void loop() {
+       else if (screen == SC_WIFI) redraw();
+     }
+   }
+-  delay(15);
++  static bool slow = false;
++  bool wantSlow = sleeping && webClientCount() == 0;
++  if (wantSlow != slow) { slow = wantSlow; setCpuFrequencyMhz(slow ? 80 : 240); }
++  delay(sleeping ? 40 : 15);
+ }
 diff --git a/firmware/src/mappage.h b/firmware/src/mappage.h
 index b0fc0c9..4d615ae 100644
 --- a/firmware/src/mappage.h
@@ -1248,7 +1367,7 @@ index b0fc0c9..4d615ae 100644
 +var rz;window.onresize=function(){clearTimeout(rz);rz=setTimeout(draw,400)};
  </script></body></html>)HTML";
 diff --git a/firmware/src/meshpage.h b/firmware/src/meshpage.h
-index 858bd74..e4bf786 100644
+index 858bd74..09dd013 100644
 --- a/firmware/src/meshpage.h
 +++ b/firmware/src/meshpage.h
 @@ -32,7 +32,7 @@ input{background:var(--bg);color:var(--text);border:1px solid var(--line);border
@@ -1260,7 +1379,7 @@ index 858bd74..e4bf786 100644
  <div id="near"></div>
  <div id="log"><div id="empty">No messages yet.</div></div>
  <div id="quick"></div>
-@@ -41,46 +41,53 @@ form button{background:var(--acc);color:#111;border:0;border-radius:10px;padding
+@@ -41,46 +41,55 @@ form button{background:var(--acc);color:#111;border:0;border-radius:10px;padding
  <input id="msg" maxlength="50" placeholder="Message" aria-label="Message">
  <button>Send</button></form>
  <script>
@@ -1297,7 +1416,9 @@ index 858bd74..e4bf786 100644
 +  else{k.className='st';k.textContent=tr('Sent')}
  }
  function bars(r){return r>=-55?'\u2582\u2584\u2586\u2588':r>=-65?'\u2582\u2584\u2586':r>=-75?'\u2582\u2584':r>=-85?'\u2582':''}
++var busy=false;
  function poll(){
++  if(busy||document.hidden)return;busy=true;   // one request at a time, none while the page is hidden
    fetch('/api/mesh?since='+seq).then(function(r){return r.json()}).then(function(j){
 -    document.getElementById('st').textContent=j.on?('on as '+j.name):'mesh is off on the board';
 +    document.getElementById('st').textContent=j.on?(tr('on as ')+j.name):tr('mesh is off on the board');
@@ -1312,7 +1433,7 @@ index 858bd74..e4bf786 100644
      j.peers.forEach(function(p){var s=document.createElement('span'),b=document.createElement('b');b.textContent=p.n;
        s.appendChild(b);s.appendChild(document.createTextNode(' '+bars(p.r)+(p.d>0?' ~'+p.d+' m':'')));n.appendChild(s)});
 -  }).catch(function(){document.getElementById('st').textContent='lost the board'});
-+  }).catch(function(){document.getElementById('st').textContent=tr('lost the board')});
++  }).catch(function(){document.getElementById('st').textContent=tr('lost the board')}).then(function(){busy=false});
  }
  function send(t){
    t=t.trim();if(!t)return;
@@ -1433,10 +1554,34 @@ index ea588f4..92eca5a 100644
 +$('torch').onclick=function(){torchOn=!torchOn;track.applyConstraints({advanced:[{torch:torchOn}]}).then(function(){$('torch').textContent=tr(torchOn?'Light off':'Light on')}).catch(function(){say('This phone would not switch the light on.')})};
  </script></body></html>)HTML";
 diff --git a/firmware/src/web.cpp b/firmware/src/web.cpp
-index 278cb8f..04c496d 100644
+index 278cb8f..4819626 100644
 --- a/firmware/src/web.cpp
 +++ b/firmware/src/web.cpp
-@@ -248,15 +248,19 @@ static esp_err_t sslMapFile(httpd_req_t *req) {
+@@ -12,6 +12,8 @@
+ #include <DNSServer.h>
+ #include <SD.h>
+ 
++void sdSpaceMB(uint32_t &total, uint32_t &used);   // main.cpp
++
+ static WebServer server(80);
+ static DNSServer dns;
+ static TaskHandle_t webTaskHandle = nullptr;
+@@ -61,10 +63,12 @@ static void handleStatus() {
+   j += WiFi.softAPgetStationNum();
+   j += ",\"uptime\":";
+   j += millis() / 1000;
++  uint32_t totalMB, usedMB;
++  sdSpaceMB(totalMB, usedMB);
+   j += ",\"sdTotalMB\":";
+-  j += (uint32_t)(SD.totalBytes() / (1024 * 1024));
++  j += totalMB;
+   j += ",\"sdUsedMB\":";
+-  j += (uint32_t)(SD.usedBytes() / (1024 * 1024));
++  j += usedMB;
+   j += "}";
+   server.sendHeader("Cache-Control", "no-cache");
+   server.send(200, "application/json", j);
+@@ -248,15 +252,19 @@ static esp_err_t sslMapFile(httpd_req_t *req) {
    File f = SD.open(path, FILE_READ);
    if (!f || f.isDirectory()) { Serial.printf("[https] 404 %s\n", path); return httpd_resp_send_404(req); }
    Serial.printf("[https] %s %u bytes (heap %u, lowest %u)\n", path, (unsigned)f.size(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap());
@@ -1458,7 +1603,7 @@ index 278cb8f..04c496d 100644
    if (res == ESP_OK) httpd_resp_send_chunk(req, nullptr, 0);
    free(buf);
    f.close();
-@@ -270,7 +274,7 @@ static void sslStart() {
+@@ -270,7 +278,7 @@ static void sslStart() {
    cfg.cacert_len = sizeof(HTTPS_CERT);
    cfg.prvtkey_pem = (const uint8_t *)HTTPS_KEY;
    cfg.prvtkey_len = sizeof(HTTPS_KEY);
@@ -1467,7 +1612,16 @@ index 278cb8f..04c496d 100644
    cfg.httpd.lru_purge_enable = true;                     // drop the oldest idle connection when a new one needs room
    cfg.httpd.stack_size = 10240;
    cfg.httpd.uri_match_fn = httpd_uri_match_wildcard;
-@@ -341,6 +345,7 @@ void webStart(const WifiConfig &cfg) {
+@@ -315,7 +323,7 @@ static void webTask(void *) {
+   while (!stopRequested) {
+     dns.processNextRequest();
+     server.handleClient();
+-    vTaskDelay(pdMS_TO_TICKS(2));
++    vTaskDelay(pdMS_TO_TICKS(WiFi.softAPgetStationNum() ? 2 : 20));   // idle slowly when nobody is connected
+   }
+   webTaskHandle = nullptr;
+   vTaskDelete(nullptr);
+@@ -341,6 +349,7 @@ void webStart(const WifiConfig &cfg) {
    const char *pass = cfg.password.length() >= 8 ? cfg.password.c_str() : nullptr;
    bool ok = WiFi.softAP(cfg.ssid.c_str(), pass, cfg.channel, 0, 4);
    delay(300);
@@ -1475,7 +1629,7 @@ index 278cb8f..04c496d 100644
    Serial.printf("[wifi] hotspot '%s' %s, %s, channel %d, address %s\n", cfg.ssid.c_str(),
                  ok ? "started" : "FAILED", pass ? "password set" : "open",
                  cfg.channel, WiFi.softAPIP().toString().c_str());
-@@ -368,6 +373,7 @@ void webStart(const WifiConfig &cfg) {
+@@ -368,6 +377,7 @@ void webStart(const WifiConfig &cfg) {
    server.on("/api/mesh/send", HTTP_POST, handleMeshSend);
    server.serveStatic("/web", SD, "/web", "max-age=86400");
    server.serveStatic("/wiki", SD, "/wiki", "max-age=3600");
@@ -1483,3 +1637,21 @@ index 278cb8f..04c496d 100644
    server.serveStatic("/library", SD, "/library", "max-age=86400");
    server.onNotFound(handleNotFound);
    }
+@@ -376,13 +386,15 @@ void webStart(const WifiConfig &cfg) {
+ 
+   stopRequested = false;
+   running = true;
+-  xTaskCreatePinnedToCore(webTask, "web", 12288, nullptr, 1, &webTaskHandle, 0);   // room for the chat snapshot
++  // Priority 0, same as core 0's idle task: the web server library busy-waits on slow phones, and at a higher
++  // priority that starves the idle task until the watchdog restarts the board ("FROZEN").
++  xTaskCreatePinnedToCore(webTask, "web", 12288, nullptr, tskIDLE_PRIORITY, &webTaskHandle, 0);   // room for the chat snapshot
+ }
+ 
+ void webStop() {
+   if (!running) return;
+   stopRequested = true;
+-  for (int i = 0; i < 200 && webTaskHandle; i++) delay(5);
++  for (int i = 0; i < 3000 && webTaskHandle; i++) delay(5);   // never stop the server under a running request
+   sslStop();
+   server.stop();
+   dns.stop();
