@@ -1,8 +1,16 @@
 diff --git a/firmware/src/doc.cpp b/firmware/src/doc.cpp
-index 7b28155..92d71f0 100644
+index 7b28155..5cbe092 100644
 --- a/firmware/src/doc.cpp
 +++ b/firmware/src/doc.cpp
-@@ -90,6 +90,12 @@ void docSanitize(char *s, int &len) {
+@@ -6,6 +6,7 @@
+ #include "l10n.h"
+ 
+ extern L10nTft tft;
++bool sdRecover();          // main.cpp
+ 
+ static const int TEXT_X = (SCR_W < 300) ? 8 : 10;
+ static const int TEXT_W = SCR_W - (TEXT_X * 2);
+@@ -90,6 +91,12 @@ void docSanitize(char *s, int &len) {
      if (c == 0xE2 && c1 == 0x89 && c2 == 0x88) { s[w++] = '~'; r += 3; continue; }
      if (c == 0xE2 && c1 == 0x89 && c2 == 0xA5) { s[w++] = '>'; s[w++] = '='; r += 3; continue; }
      if (c == 0xE2 && c1 == 0x89 && c2 == 0xA4) { s[w++] = '<'; s[w++] = '='; r += 3; continue; }
@@ -15,148 +23,435 @@ index 7b28155..92d71f0 100644
      // unknown multi-byte character: skip it, show '?'
      int n = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 1;
      s[w++] = '?';
-diff --git a/firmware/src/main.cpp b/firmware/src/main.cpp
-index 2e88f9e..d8f7821 100644
---- a/firmware/src/main.cpp
-+++ b/firmware/src/main.cpp
-@@ -21,6 +21,7 @@
- #include "gps.h"
- #include "triage.h"
- #include "l10n.h"
-+#include "lang.h"
+@@ -128,15 +135,22 @@ static void stripInline(char *s, int &len) {
+ 
+ bool Doc::load(const char *path, bool markdown) {
+   free();
+-  File f = SD.open(path, FILE_READ);
+-  if (!f) return false;
++  bool ok = false;
++  for (int attempt = 0; attempt < 3 && !ok; attempt++) {
++    if (attempt) sdRecover();
++    File f = SD.open(path, FILE_READ);
++    if (!f) continue;
  #ifdef LANG_TH
- #include "utf8.h"
+-  if (f.size() > MAX_DOC_BYTES) { f.close(); return false; }   // Thai is longer in bytes: refuse rather than cut a page
++    if (f.size() > MAX_DOC_BYTES) { f.close(); return false; }   // Thai is longer in bytes: refuse rather than cut a page
  #endif
-@@ -29,6 +30,7 @@
- L10nTft tft;
- static SPIClass sdSPI(VSPI);
- static Preferences prefs;
-+bool gFr = false;
- static Doc doc;
- static WifiConfig wcfg;
- 
-@@ -83,7 +85,7 @@ enum BtnId : uint16_t {
-   B_WIFI_TOGGLE, B_BRIGHT_DN, B_BRIGHT_UP, B_TIMEOUT, B_INVERT, B_CALIB, B_RETRY,
-   B_LIGHT, B_NIGHT, B_BACKUP_SAVE, B_BACKUP_LOAD,
-   B_MESH, B_MESH_TOGGLE, B_MESH_QUICK, B_MESH_TYPE, B_MESH_NAME, B_MESH_NEAR, B_RADAR, B_GPS_SHARE, B_KB_DEL, B_KB_SHIFT, B_KB_SEND, B_MAP, B_MAP_IN, B_MAP_OUT, B_TRIAGE, B_MAP_ME, B_MAP_MARK, B_MAP_PTS, B_WP_DEL, B_WP_CLEAR, B_TRK_CLEAR,
--  B_WHERE, B_LOST, B_GOTO, B_CLOCK, B_GOTO_START, B_SEND_SPOT, B_SET_START, B_GOTO_PREV, B_GOTO_NEXT, B_LOST_GUIDE, B_WP_GO, B_TZ_DN, B_TZ_UP, B_TZ_DST, B_TZ_AUTO, B_TZ_24H, B_TRIP, B_ALARM_CYCLE, B_ALARM_OK, B_ALARM_SNOOZE, B_TRIP_RESET,
-+  B_WHERE, B_LOST, B_GOTO, B_CLOCK, B_GOTO_START, B_SEND_SPOT, B_SET_START, B_GOTO_PREV, B_GOTO_NEXT, B_LOST_GUIDE, B_WP_GO, B_TZ_DN, B_TZ_UP, B_TZ_DST, B_TZ_AUTO, B_TZ_24H, B_TRIP, B_ALARM_CYCLE, B_ALARM_OK, B_ALARM_SNOOZE, B_TRIP_RESET, B_LANG,
-   B_QUICK_BASE = 80,           // 80..89: quick messages
-   B_TRI_BASE = 90,             // 90..94: triage answers
-   B_TILE = 100, B_ROW = 200,
-@@ -207,7 +209,7 @@ static void loadConfig() {
- static void loadCatalog() {
-   nCats = 0;
-   nArticles = 0;
--  File f = SD.open(F_CATEGORIES, FILE_READ);
-+  File f = SD.open(langPath(F_CATEGORIES), FILE_READ);
-   if (f) {
-     while (f.available() && nCats < MAX_CATEGORIES) {
-       String l = readLine(f);
-@@ -222,7 +224,7 @@ static void loadCatalog() {
-   }
-   goodboyIdx = -1;
-   for (int i = 0; i < nCats; i++) if (cats[i].id == "goodboy") goodboyIdx = i;
--  f = SD.open(F_CATALOG, FILE_READ);
-+  f = SD.open(langPath(F_CATALOG), FILE_READ);
-   if (f) {
-     while (f.available()) {
-       String l = readLine(f);
-@@ -237,7 +239,7 @@ static void loadCatalog() {
- 
- static void loadCategoryList(int ci) {
-   list.clear();
--  File f = SD.open(F_CATALOG, FILE_READ);
-+  File f = SD.open(langPath(F_CATALOG), FILE_READ);
-   if (!f) return;
-   while (f.available() && list.size() < MAX_ARTICLES) {
-     String l = readLine(f);
-@@ -618,7 +620,7 @@ static void openArticle(const Entry &e) {
-   btns.clear();
-   drawHeader(e.title, true);
-   showLoading("Loading...");
--  String path = String(D_ARTICLES) + e.id + ".md";
-+  String path = langPath(String(D_ARTICLES) + e.id + ".md");
-   if (!doc.load(path.c_str(), true)) {
-     showLoading("Could not open this article.");
-   } else {
-@@ -700,7 +702,7 @@ static void drawWifi() {
-   lastClients = webClientCount();
+-  buf = (char *)malloc(MAX_DOC_BYTES + 1);
+-  if (!buf) { f.close(); return false; }
+-  len = f.read((uint8_t *)buf, MAX_DOC_BYTES);
+-  f.close();
++    if (!buf) buf = (char *)malloc(MAX_DOC_BYTES + 1);
++    if (!buf) { f.close(); return false; }
++    size_t want = f.size() < MAX_DOC_BYTES ? f.size() : MAX_DOC_BYTES;
++    len = f.read((uint8_t *)buf, want);
++    ok = len == (int)want;                                       // a short read is a failed read
++    f.close();
++  }
++  if (!ok) { free(); return false; }
+   if (len < 0) len = 0;
+   buf[len] = 0;
+   docSanitize(buf, len);
+@@ -173,6 +187,12 @@ static const char *slice(const char *b, int start, int n) {
+   return tmp;
  }
  
--static int settingRowH() { return (SCR_W < 300) ? 32 : 48; }
-+static int settingRowH() { return (SCR_W < 300) ? 28 : 46; }
- 
- static void drawSettingRow(int y, const char *name, const String &value) {
-   int rh = settingRowH();
-@@ -744,6 +746,10 @@ static void drawSettings() {
-   y += rowStep;
- #endif
- 
-+  drawSettingRow(y, "Language / Langue", "");
-+  addBtn(SCR_W - btnW - 6, y + 2, btnW, btnH, B_LANG, gFr ? "FR" : "EN");
-+  y += rowStep;
++#ifndef LANG_TH
++struct RawText { RawText() { gRawText = true; } ~RawText() { gRawText = false; } };
++#else
++struct RawText {};
++#endif
 +
-   drawSettingRow(y, "Touch calibration", "");
-   addBtn(SCR_W - btnW - 6, y + 2, btnW, btnH, B_CALIB, "Redo");
-   y += rowStep;
-@@ -761,13 +767,13 @@ static void drawSettings() {
-   int shownCats = nCats - (goodboyIdx >= 0 ? 1 : 0);
-   tft.drawString("Survival Wiki " FW_VERSION " (" BOARD_NAME ")", 12, y);
-   tft.drawString(String(nArticles) + " articles in " + shownCats + " categories", 12, y + lineH);
--  tft.drawString("SD card: " + String(usedMB) + " MB used of " + totalMB + " MB", 12, y + lineH * 2);
-+  if (SCR_W >= 300) tft.drawString("SD card: " + String(usedMB) + " MB used of " + totalMB + " MB", 12, y + lineH * 2);
-   if (gpsPresent()) {
-     GpsFix g = gpsGet();
-     String gl = g.sentences == 0 ? String("GPS: no data (check wiring)")
-               : g.valid ? "GPS: " + String(g.lat, 5) + ", " + String(g.lon, 5) + (g.phone ? String(" (phone)") : " (" + String(g.sats) + " sats)")
-               : "GPS: searching, " + String(g.sats) + " sats";
--    tft.drawString(gl, 12, y + lineH * 3);
-+    tft.drawString(gl, 12, y + lineH * (SCR_W < 300 ? 2 : 3));
-   }
-   FootDef f[] = {{B_BACK, "Back", I_LEFT, true}};
-   drawFooter(f, 1);
-@@ -1371,7 +1377,7 @@ static void drawTriage() {
+ void Doc::wrap(int start, int end, int x0, int width, uint8_t style) {
+   setStyleFont(style);
+   int lh = lineHeight(style);
+@@ -226,6 +246,7 @@ void Doc::wrap(int start, int end, int x0, int width, uint8_t style) {
  }
  
- static String triTitle(const String &id) {
--  File f = SD.open(F_CATALOG, FILE_READ);
-+  File f = SD.open(langPath(F_CATALOG), FILE_READ);
-   String title = id;
-   if (!f) return title;
-   while (f.available()) {
-@@ -2251,6 +2257,7 @@ static void saveBackup() {
-   f.printf("bright=%u\n", brightness);
-   f.printf("tmo=%u\n", timeoutIdx);
-   f.printf("inv=%d\n", invertColors ? 1 : 0);
-+  f.printf("fr=%d\n", gFr ? 1 : 0);
-   f.printf("wifi=%d\n", wifiOn ? 1 : 0);
-   f.printf("night=%d\n", nightAuto ? 1 : 0);
-   f.printf("mesh=%d\n", meshEnabled ? 1 : 0);
-@@ -2275,6 +2282,7 @@ static void restoreBackup() {
-     if (l.isEmpty() || l[0] == '#' || eq < 0) continue;
-     String k = l.substring(0, eq), v = l.substring(eq + 1);
-     if (k == "bright") prefs.putUChar("bright", constrain(v.toInt(), 20, 255));
-+    else if (k == "fr") prefs.putBool("fr", v.toInt() != 0);
-     else if (k == "tmo") prefs.putUChar("tmo", v.toInt() % 5);
-     else if (k == "inv") prefs.putBool("inv", v.toInt() != 0);
-     else if (k == "wifi") prefs.putBool("wifi", v.toInt() != 0);
-@@ -2510,6 +2518,7 @@ static void onButton(uint16_t id) {
-     case B_BRIGHT_UP: brightness = min(255, brightness + 30); setBacklight(nightNow ? min<int>(brightness, 25) : brightness); prefs.putUChar("bright", brightness); saveBackup(); redraw(); break;
-     case B_TIMEOUT: timeoutIdx = (timeoutIdx + 1) % 5; prefs.putUChar("tmo", timeoutIdx); saveBackup(); redraw(); break;
-     case B_INVERT: invertColors = !invertColors; tft.invertDisplay(invertColors); prefs.putBool("inv", invertColors); saveBackup(); redraw(); break;
-+    case B_LANG: gFr = !gFr; prefs.putBool("fr", gFr); loadCatalog(); saveBackup(); redraw(); break;
-     case B_CALIB: calibrateTouch(); saveBackup(); redraw(); break;
-     case B_RETRY: startup(); break;
-   }
-@@ -2581,6 +2590,7 @@ void setup() {
-     if (!prefs.isKey("bright")) prefs.putUChar("bright", 200);
-   }
-   brightness = prefs.getUChar("bright", 200);
-+  gFr = prefs.getBool("fr", false);
-   timeoutIdx = prefs.getUChar("tmo", 2) % 5;
-   invertColors = prefs.getBool("inv", false);
-   wifiOn = prefs.getBool("wifi", true);
+ void Doc::layout(bool markdown) {
++  RawText raw;
+   items.clear();
+   items.reserve(160);
+   cursorY = 8;
+@@ -348,6 +369,7 @@ static bool jpgOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp)
+ }
+ 
+ void Doc::draw(int scroll) {
++  RawText raw;
+   tft.fillRect(0, 0, SCR_W, CONTENT_H, C_BG);
+   if (!buf) return;
+   tft.setTextDatum(TL_DATUM);
+diff --git a/firmware/src/fr_strings.h b/firmware/src/fr_strings.h
+new file mode 100644
+index 0000000..3d405b0
+--- /dev/null
++++ b/firmware/src/fr_strings.h
+@@ -0,0 +1,313 @@
++// French texts for the board screens (used when Language = FR). Generated, ASCII only.
++#pragma once
++#include <Arduino.h>
++struct FrStr { const char *en; const char *fr; };
++static const FrStr FR_ALL[] = {
++  {"(a fingernail or stylus works best)", "(ongle ou stylet de preference)"},
++  {"(phone)", "(telephone)"},
++  {"1 min", "1 min"},
++  {"A child, baby or older adult", "Enfant, bebe ou personne agee"},
++  {"Address", "Adresse"},
++  {"After a fall, crash or blow:", "Apres une chute ou un choc :"},
++  {"Altitude: not shared by the phone", "Altitude : non transmise"},
++  {"Are they awake and breathing normally?", "La personne est-elle consciente et respire ?"},
++  {"At camp", "Au camp"},
++  {"Auto night dim", "Mode nuit auto"},
++  {"Awake but hurt or ill", "Consciente, blessee ou malade"},
++  {"Baby, no power", "Bebe, sans courant"},
++  {"Back", "Retour"},
++  {"Back to start", "Retour au depart"},
++  {"Blizzard or ice storm", "Blizzard ou verglas"},
++  {"Boards say hello every 30 s.", "Signal des cartes toutes les 30 s."},
++  {"Books", "Livres"},
++  {"Brightness", "Luminosite"},
++  {"Broken bone or sprain", "Fracture ou entorse"},
++  {"Broken down", "En panne"},
++  {"Burn", "Brulure"},
++  {"Burn or electric shock", "Brulure ou electrocution"},
++  {"Burst or frozen pipe", "Canalisation gelee ou rompue"},
++  {"CPR", "RCP"},
++  {"Cancel", "Annuler"},
++  {"Car broke down or stuck", "Voiture en panne ou bloquee"},
++  {"Carbon monoxide", "Monoxyde de carbone"},
++  {"Carbon monoxide alarm", "Alarme monoxyde de carbone"},
++  {"Centre the map on a spot", "Centrez la carte sur un point"},
++  {"Chest pain or stroke signs", "Douleur poitrine ou signes d'AVC"},
++  {"Chest pain, stroke, seizure", "Coeur, AVC, convulsions"},
++  {"Child hurt or ill", "Enfant blesse ou malade"},
++  {"Child with a fever", "Enfant avec de la fievre"},
++  {"Choking", "Etouffement"},
++  {"Choking, cannot speak", "S'etouffe, ne peut plus parler"},
++  {"Clock and sun", "Heure et soleil"},
++  {"Clr pts", "Eff pts"},
++  {"Clr trk", "Eff trace"},
++  {"Cold, shivering, frostbite", "Froid, frissons, gelures"},
++  {"Come to me", "Rejoins-moi"},
++  {"Copy the 'sdcard' folder contents to it.", "Copiez-y le contenu du dossier."},
++  {"Copy the newest sdcard files", "Copiez les derniers fichiers SD"},
++  {"Could not open this article.", "Impossible d'ouvrir ce guide."},
++  {"Could not open this part.", "Impossible d'ouvrir cette partie."},
++  {"Cut or wound", "Coupure ou plaie"},
++  {"Del", "Suppr"},
++  {"Diabetic, shaky, confused", "Diabetique, tremblant, confus"},
++  {"Distance is a rough guess from signal strength", "Distance estimee d'apres le signal"},
++  {"Done", "OK"},
++  {"Downed power line", "Cable electrique tombe"},
++  {"Earthquake", "Seisme"},
++  {"Electric shock", "Electrocution"},
++  {"Eye injury", "Blessure a l'oeil"},
++  {"FAILED (mesh off or rate limit)", "ECHEC (mesh coupe ou trop rapide)"},
++  {"Fall, crash or broken bone", "Chute, choc ou fracture"},
++  {"Fell through ice", "Tombe a travers la glace"},
++  {"Fire", "Feu"},
++  {"Fire in the house", "Feu dans la maison"},
++  {"Flat tire", "Pneu creve"},
++  {"Flood", "Inondation"},
++  {"Food spoiling", "Aliments avaries"},
++  {"GPS: no data (check wiring)", "GPS : aucune donnee (cablage)"},
++  {"Gas, fire or pipes", "Gaz, feu ou canalisations"},
++  {"Go", "Aller"},
++  {"Go to", "Aller a"},
++  {"Go to a waypoint", "Aller a un repere"},
++  {"Good boy!", "Bon chien !"},
++  {"Got it", "Compris"},
++  {"Guide", "Guide"},
++  {"Head injury", "Blessure a la tete"},
++  {"Heading out", "Je pars"},
++  {"Heading: walk a few steps", "Cap : faites quelques pas"},
++  {"Heat wave", "Canicule"},
++  {"Heavy bleeding", "Saignement abondant"},
++  {"Home", "Accueil"},
++  {"Hot, confused, not sweating", "Chaud, confus, sans sueur"},
++  {"Hurricane", "Ouragan"},
++  {"I am lost", "Je suis perdu"},
++  {"I'm lost", "Je suis perdu"},
++  {"In water", "Dans l'eau"},
++  {"Insert the micro SD card (FAT32)", "Inserez la carte microSD (FAT32)"},
++  {"Invert colors", "Inverser les couleurs"},
++  {"Library", "Livres"},
++  {"Light", "Lampe"},
++  {"Lightning or power line", "Foudre ou ligne electrique"},
++  {"List full (%d)", "Liste pleine (%d)"},
++  {"Load", "Charger"},
++  {"Loading...", "Chargement..."},
++  {"Lost or missing child", "Enfant perdu ou disparu"},
++  {"Lost, cold or need supplies", "Perdu, froid ou a court"},
++  {"Lost, go to, clock", "Perdu, aller, heure"},
++  {"Map", "Carte"},
++  {"Mark", "Noter"},
++  {"Mark one on the Map, or tap", "Notez-en un sur la Carte, ou"},
++  {"Me", "Moi"},
++  {"Me*", "Moi*"},
++  {"Mesh is off. Tap On to talk to", "Mesh coupe. Touchez On pour parler"},
++  {"More...", "Plus..."},
++  {"N is up: walk to get your direction", "N en haut : marchez pour le cap"},
++  {"Name", "Nom"},
++  {"Near", "Proches"},
++  {"Nearby", "A proximite"},
++  {"Neck or back pain, numb", "Mal au cou ou au dos, engourdi"},
++  {"Need help", "Besoin d'aide"},
++  {"Needs the GPS to see the sky once.", "Le GPS doit d'abord voir le ciel."},
++  {"Network", "Reseau"},
++  {"Never", "Jamais"},
++  {"New message", "Nouveau message"},
++  {"No GPS data", "Pas de donnees GPS"},
++  {"No GPS fix yet", "Pas encore de position GPS"},
++  {"No articles found on the SD card.", "Aucun guide sur la carte SD."},
++  {"No backup on the SD card", "Aucune sauvegarde sur la carte SD"},
++  {"No boards heard yet.", "Aucune carte detectee."},
++  {"No manuals in /library yet.", "Aucun manuel dans /library."},
++  {"No maps on the SD card", "Pas de cartes sur la carte SD"},
++  {"No messages yet.", "Aucun message."},
++  {"No response, not breathing", "Inconsciente, ne respire pas"},
++  {"No waypoints yet.", "Aucun repere."},
++  {"Nobody here shares a position.", "Personne ne partage sa position."},
++  {"Nothing here yet.", "Rien ici pour l'instant."},
++  {"Nuclear emergency", "Urgence nucleaire"},
++  {"Older adult", "Personne agee"},
++  {"On fire", "En feu"},
++  {"Pale, clammy, faint", "Pale, moite, malaise"},
++  {"Password", "Mot de passe"},
++  {"Phone Access", "Acces telephone"},
++  {"Phones", "Appareils"},
++  {"Pick", "Choisir"},
++  {"Poison, bite or allergy", "Poison, morsure ou allergie"},
++  {"Power is out", "Coupure de courant"},
++  {"Power lines or generator", "Lignes ou groupe electrogene"},
++  {"Power outage", "Coupure de courant"},
++  {"Pulled from water", "Sorti de l'eau"},
++  {"Quick", "Rapide"},
++  {"Quick message", "Message rapide"},
++  {"Redo", "Refaire"},
++  {"Reset trip", "Remise a zero"},
++  {"Restored - restarting...", "Restaure - redemarrage..."},
++  {"Retry", "Reessayer"},
++  {"Run scripts/get-map-tiles.ps1", "Lancez scripts/get-map-tiles.ps1"},
++  {"SD backup", "Sauvegarde SD"},
++  {"SD card not found", "Carte SD introuvable"},
++  {"Save", "Sauver"},
++  {"Saved to SD card", "Enregistre sur la carte SD"},
++  {"Scan to connect phone", "Scannez avec le telephone"},
++  {"Screen off after", "Veille ecran apres"},
++  {"Seizure", "Convulsions"},
++  {"Send", "Envoyer"},
++  {"Send my spot", "Envoyer ma position"},
++  {"Set", "Regl."},
++  {"Set start here", "Depart ici"},
++  {"Set start here on I'm lost.", "Depart ici, dans Je suis perdu."},
++  {"Settings", "Reglages"},
++  {"Severe allergic reaction", "Allergie grave"},
++  {"Share:Off", "Partage:Non"},
++  {"Share:On", "Partage:Oui"},
++  {"Shelter, warm and dry", "Un abri chaud et sec"},
++  {"Shock", "Etat de choc"},
++  {"Shut off utilities", "Couper gaz, eau, courant"},
++  {"Sick: vomiting, diarrhea", "Malade : vomissements, diarrhee"},
++  {"Signal for help", "Appeler a l'aide"},
++  {"Smell of gas", "Odeur de gaz"},
++  {"Snakebite", "Morsure de serpent"},
++  {"Snooze 15 minutes", "Rappel dans 15 min"},
++  {"Someone is hurt or sick", "Quelqu'un est blesse ou malade"},
++  {"Speed and altitude", "Vitesse et altitude"},
++  {"Starting hotspot...", "Demarrage du Wi-Fi..."},
++  {"Stopping hotspot...", "Arret du Wi-Fi..."},
++  {"Storm, quake or disaster", "Tempete, seisme, catastrophe"},
++  {"Stuck in the cold", "Bloque dans le froid"},
++  {"Sun is up all day", "Soleil present toute la journee"},
++  {"Sun times need a position fix.", "Position GPS requise."},
++  {"Sunset alarm: off", "Alarme coucher : non"},
++  {"Sunset is close", "Coucher du soleil proche"},
++  {"Sure?", "Sur ?"},
++  {"Swallowed poison or drugs", "Poison ou medicaments avales"},
++  {"TURN BACK", "DEMI-TOUR"},
++  {"Tap Quick or Type to send one.", "Rapide ou Ecrire pour envoyer."},
++  {"Tap each arrow corner as it appears", "Touchez chaque fleche affichee"},
++  {"Tap each marker as it appears", "Touchez chaque repere affiche"},
++  {"Tap to delete", "Toucher pour effacer"},
++  {"Tap to go there", "Toucher pour y aller"},
++  {"Tap: SOS strobe", "Toucher : SOS"},
++  {"Tap: exit", "Toucher : sortir"},
++  {"Tap: red light", "Toucher : lumiere rouge"},
++  {"Taps didn't register - try again", "Appuis non pris - recommencez"},
++  {"The sun has set", "Le soleil est couche"},
++  {"The sun is down", "Le soleil est couche"},
++  {"Thirsty, dehydrated", "Soif, deshydratation"},
++  {"Tick, sting or spider", "Tique, piqure ou araignee"},
++  {"Too hot or too cold", "Trop chaud ou trop froid"},
++  {"Too hot or too cold?", "Trop chaud ou trop froid ?"},
++  {"Tornado", "Tornade"},
++  {"Touch calibration", "Calibrage tactile"},
++  {"Trouble at home or in a car", "Probleme maison ou voiture"},
++  {"Turn Wi-Fi off", "Couper le Wi-Fi"},
++  {"Turn Wi-Fi off to see distance", "Coupez le Wi-Fi pour la distance"},
++  {"Turn Wi-Fi on", "Activer le Wi-Fi"},
++  {"Turn it on to share the wiki with phones.", "Activez-le pour les telephones."},
++  {"Type", "Ecrire"},
++  {"Using a generator", "Utiliser un groupe electrogene"},
++  {"Waiting for GPS fix", "Attente position GPS"},
++  {"Waiting for GPS time", "Attente heure GPS"},
++  {"Waiting for GPS...", "Attente GPS..."},
++  {"Waiting for a GPS fix", "Attente position GPS"},
++  {"Waiting for the phone", "Attente du telephone"},
++  {"Waiting for the phone's GPS", "Attente du GPS du telephone"},
++  {"Water", "Eau"},
++  {"Water found", "Eau trouvee"},
++  {"Water found at the creek", "Eau trouvee au ruisseau"},
++  {"Waypoints", "Reperes"},
++  {"What do you need?", "De quoi avez-vous besoin ?"},
++  {"What happened?", "Que s'est-il passe ?"},
++  {"What is happening? Call emergency services first if you can.", "Que se passe-t-il ? Appelez d'abord les secours (112) si possible."},
++  {"What is it?", "De quoi s'agit-il ?"},
++  {"What is the car doing?", "Quel est le probleme de voiture ?"},
++  {"What kind of problem is it?", "Quel type de probleme ?"},
++  {"What was it?", "De quoi s'agit-il ?"},
++  {"What's wrong?", "Un probleme ?"},
++  {"Where is the trouble?", "Ou est le probleme ?"},
++  {"Which fits best?", "Qu'est-ce qui correspond ?"},
++  {"Which one?", "Lequel ?"},
++  {"Who needs help?", "Qui a besoin d'aide ?"},
++  {"Wi-Fi hotspot is off.", "Le point Wi-Fi est coupe."},
++  {"Wildfire", "Feu de foret"},
++  {"You are here", "Vous etes ici"},
++  {"Your name", "Votre nom"},
++  {"[picture missing]", "[image absente]"},
++  {"and tap Mark.", "touchez Noter."},
++  {"arrow: last walking direction", "fleche : dernier cap de marche"},
++  {"arrow: your walking direction", "fleche : votre cap de marche"},
++  {"check the wiring", "verifiez le cablage"},
++  {"could not send", "envoi impossible"},
++  {"from your phone", "depuis le telephone"},
++  {"hold screen to calibrate touch", "appui long : calibrer le tactile"},
++  {"keep the phone map page open", "gardez la page Carte ouverte"},
++  {"maps folder to the card.", "dossier maps sur la carte."},
++  {"me", "moi"},
++  {"mesh is off (Mesh screen)", "mesh coupe (ecran Mesh)"},
++  {"nearby boards.", "aux cartes proches."},
++  {"no GPS fix yet", "pas encore de position"},
++  {"none (open)", "aucun (ouvert)"},
++  {"now", "a l'instant"},
++  {"off", "non"},
++  {"offline field reference", "guide hors ligne"},
++  {"on a PC, then copy the", "sur un PC, puis copiez le"},
++  {"sent", "envoye"},
++  {"sent to nearby boards", "envoye aux cartes proches"},
++  {"set a start point first", "definissez d'abord le depart"},
++  {"space", "espace"},
++  {"start point saved", "depart enregistre"},
++  {"time: waiting for GPS", "heure : attente GPS"},
++  {"to unlock the dog first aid.", "pour les soins du chien."},
++  {"waiting for the phone to share GPS", "attente du GPS du telephone"},
++  {"waypoint list is full", "liste de reperes pleine"},
++  {"with the Survival Wiki files, then tap Retry.", "avec les fichiers, puis Reessayer."},
++  {"SW", "SO"},
++  {"NW", "NO"},
++  {"Clear", "Effacer"},
++  {"Off", "Non"},
++  {"On", "Oui"},
++  {"Read", "Lu"},
++  {"message received", "message recu"},
++  {"none today", "aucun"}
++};
++static const FrStr FR_PRE[] = {
++  {"GPS: searching, ", "GPS : recherche, "},
++  {"SD card: ", "Carte SD : "},
++  {"Sunset alarm: ", "Alarme coucher : "},
++  {"Sunset at ", "Coucher a "},
++  {"Daylight left  ", "Jour restant  "},
++  {"GPS time, synced ", "Heure GPS, synchro il y a "},
++  {"heard ", "recu "},
++  {"Heading  ", "Cap  "},
++  {"Top speed  ", "Vitesse max  "},
++  {"Climb  ", "Montee  "},
++  {"Saved ", "Enregistre "},
++  {"List full (", "Liste pleine ("},
++  {"ring ", "cercle "},
++  {"Moving  ", "En marche  "},
++  {"Sunrise  ", "Lever    "},
++  {"Sunset   ", "Coucher  "},
++  {"Trip  ", "Trajet  "}
++};
++static const FrStr FR_SUF[] = {
++  {" articles", " guides"},
++  {" article", " guide"},
++  {" arts.", " guides"},
++  {" art.", " guide"},
++  {" parts", " parties"},
++  {" categories", " categories"},
++  {" connected", " connecte(s)"},
++  {" heard", " recu"},
++  {"  off", "  non"},
++  {" on", " actif"},
++  {" MB", " Mo"},
++  {" satellites, go outside", " satellites, sortez"},
++  {" sats)", " sats)"},
++  {" min before", " min avant"},
++  {" min of daylight left", " min de jour restantes"},
++  {"s ago", "s"},
++  {" m up", " m alt."}
++};
++static const FrStr FR_MID[] = {
++  {" articles in ", " guides, "},
++  {" MB used of ", " Mo utilises sur "},
++  {" (phone)", " (tel.)"}
++};
+diff --git a/firmware/src/l10n.cpp b/firmware/src/l10n.cpp
+index 0cb6b05..2627cff 100644
+--- a/firmware/src/l10n.cpp
++++ b/firmware/src/l10n.cpp
+@@ -180,3 +180,23 @@ int16_t L10nTft::drawString(const char *s, int32_t x, int32_t y) {
+ }
+ int16_t L10nTft::drawString(const String &s, int32_t x, int32_t y) { return drawString(s.c_str(), x, y); }
+ #endif
++
++#ifndef LANG_TH
++#include "lang.h"
++#include "fr_strings.h"
++
++bool gRawText = false;
++
++String frTr(const char *s) {
++  String t = s ? s : "";
++  if (!gFr || gRawText || t.length() < 2) return t;
++  for (const FrStr &e : FR_ALL) if (t == e.en) return e.fr;
++  for (const FrStr &e : FR_MID) t.replace(e.en, e.fr);
++  for (const FrStr &e : FR_PRE) if (t.startsWith(e.en)) { t = String(e.fr) + t.substring(strlen(e.en)); break; }
++  for (const FrStr &e : FR_SUF) {                       // only after a number: "6 articles"
++    int cut = (int)t.length() - (int)strlen(e.en);
++    if (cut > 0 && t.endsWith(e.en) && isdigit((uint8_t)t[cut - 1])) { t = t.substring(0, cut) + e.fr; break; }
++  }
++  return t;
++}
++#endif
+diff --git a/firmware/src/l10n.h b/firmware/src/l10n.h
+index 64e56f9..6d2cfdb 100644
+--- a/firmware/src/l10n.h
++++ b/firmware/src/l10n.h
+@@ -37,7 +37,17 @@ bool l10nActive();
+ const char *l10nTr(const char *s);       // the Thai for this English text, or s itself
+ bool l10nIsThai(const char *s);          // has at least one non-ASCII byte
+ #else
+-typedef TFT_eSPI L10nTft;
++String frTr(const char *s);              // French for this text when Language = FR (l10n.cpp)
++extern bool gRawText;                    // set while drawing guide text: never translate it
++class L10nTft : public TFT_eSPI {
++public:
++  using TFT_eSPI::drawString;
++  using TFT_eSPI::textWidth;
++  int16_t drawString(const String &s, int32_t x, int32_t y) { return TFT_eSPI::drawString(frTr(s.c_str()), x, y); }
++  int16_t drawString(const char *s, int32_t x, int32_t y) { return TFT_eSPI::drawString(frTr(s), x, y); }
++  int16_t textWidth(const String &s) { return TFT_eSPI::textWidth(frTr(s.c_str())); }
++  int16_t textWidth(const char *s) { return TFT_eSPI::textWidth(frTr(s)); }
++};
+ inline bool l10nBegin() { return false; }
+ inline bool l10nHas(const char *) { return false; }
+ inline bool l10nActive() { return false; }
 diff --git a/firmware/src/lang.h b/firmware/src/lang.h
 new file mode 100644
 index 0000000..058a021
@@ -178,3 +473,572 @@ index 0000000..058a021
 +  }
 +  return p;
 +}
+diff --git a/firmware/src/main.cpp b/firmware/src/main.cpp
+index 2e88f9e..5058741 100644
+--- a/firmware/src/main.cpp
++++ b/firmware/src/main.cpp
+@@ -21,6 +21,7 @@
+ #include "gps.h"
+ #include "triage.h"
+ #include "l10n.h"
++#include "lang.h"
+ #ifdef LANG_TH
+ #include "utf8.h"
+ #endif
+@@ -29,6 +30,31 @@
+ L10nTft tft;
+ static SPIClass sdSPI(VSPI);
+ static Preferences prefs;
++bool gFr = false;
++
++// Titles are kept in RAM: opening a category no longer reads the card.
++struct CatEntry { String id, title; uint8_t cat; };
++static std::vector<CatEntry> catalog;
++
++static bool sdMount() {
++  const uint32_t speeds[] = {20000000, 10000000, 4000000};   // slower speeds for marginal cards
++  for (uint32_t hz : speeds) {
++    if (SD.begin(PIN_SD_CS, sdSPI, hz)) return true;
++    SD.end();
++    delay(100);
++  }
++  return false;
++}
++
++// Call after a failed read. If the card still answers, nothing is reset (the web server may be reading).
++bool sdRecover() {
++  static uint8_t sector[512];
++  if (SD.readRAW(sector, 0)) return true;
++  Serial.println("[sd] card not answering, remounting");
++  SD.end();
++  delay(50);
++  return sdMount();
++}
+ static Doc doc;
+ static WifiConfig wcfg;
+ 
+@@ -83,7 +109,7 @@ enum BtnId : uint16_t {
+   B_WIFI_TOGGLE, B_BRIGHT_DN, B_BRIGHT_UP, B_TIMEOUT, B_INVERT, B_CALIB, B_RETRY,
+   B_LIGHT, B_NIGHT, B_BACKUP_SAVE, B_BACKUP_LOAD,
+   B_MESH, B_MESH_TOGGLE, B_MESH_QUICK, B_MESH_TYPE, B_MESH_NAME, B_MESH_NEAR, B_RADAR, B_GPS_SHARE, B_KB_DEL, B_KB_SHIFT, B_KB_SEND, B_MAP, B_MAP_IN, B_MAP_OUT, B_TRIAGE, B_MAP_ME, B_MAP_MARK, B_MAP_PTS, B_WP_DEL, B_WP_CLEAR, B_TRK_CLEAR,
+-  B_WHERE, B_LOST, B_GOTO, B_CLOCK, B_GOTO_START, B_SEND_SPOT, B_SET_START, B_GOTO_PREV, B_GOTO_NEXT, B_LOST_GUIDE, B_WP_GO, B_TZ_DN, B_TZ_UP, B_TZ_DST, B_TZ_AUTO, B_TZ_24H, B_TRIP, B_ALARM_CYCLE, B_ALARM_OK, B_ALARM_SNOOZE, B_TRIP_RESET,
++  B_WHERE, B_LOST, B_GOTO, B_CLOCK, B_GOTO_START, B_SEND_SPOT, B_SET_START, B_GOTO_PREV, B_GOTO_NEXT, B_LOST_GUIDE, B_WP_GO, B_TZ_DN, B_TZ_UP, B_TZ_DST, B_TZ_AUTO, B_TZ_24H, B_TRIP, B_ALARM_CYCLE, B_ALARM_OK, B_ALARM_SNOOZE, B_TRIP_RESET, B_LANG,
+   B_QUICK_BASE = 80,           // 80..89: quick messages
+   B_TRI_BASE = 90,             // 90..94: triage answers
+   B_TILE = 100, B_ROW = 200,
+@@ -142,12 +168,16 @@ static int splitTabs(const String &line, String *out, int maxParts) {
+ }
+ 
+ static String readLine(File &f) {
++  f.setTimeout(0);                       // never wait 1 s at end of file or on a read error
+   String s = f.readStringUntil('\n');
+   s.replace("\r", "");
+   return s;
+ }
+ 
+ static String fitText(String s, int maxW) {
++#ifndef LANG_TH
++  s = frTr(s.c_str());
++#endif
+   if (tft.textWidth(s) <= maxW) return s;
+ #ifdef LANG_TH
+   if (l10nHas(s.c_str())) {                          // Thai: shorten a whole letter cluster at a time, never half a character
+@@ -204,49 +234,51 @@ static void loadConfig() {
+   f.close();
+ }
+ 
+-static void loadCatalog() {
++static bool readCatalogOnce() {
+   nCats = 0;
+   nArticles = 0;
+-  File f = SD.open(F_CATEGORIES, FILE_READ);
+-  if (f) {
+-    while (f.available() && nCats < MAX_CATEGORIES) {
+-      String l = readLine(f);
+-      if (!l.length() || l[0] == '#') continue;
+-      String p[4];
+-      int n = splitTabs(l, p, 4);
+-      if (n < 2) continue;
+-      cats[nCats] = {p[0], asciiOnly(p[1]), n > 3 ? asciiOnly(p[3]) : String(""), hexColor(n > 2 ? p[2] : ""), 0};
+-      nCats++;
+-    }
+-    f.close();
++  catalog.clear();
++  File f = SD.open(langPath(F_CATEGORIES), FILE_READ);
++  if (!f) return false;
++  while (f.available() && nCats < MAX_CATEGORIES) {
++    String l = readLine(f);
++    if (!l.length() || l[0] == '#') continue;
++    String p[4];
++    int n = splitTabs(l, p, 4);
++    if (n < 2) continue;
++    cats[nCats] = {p[0], asciiOnly(p[1]), n > 3 ? asciiOnly(p[3]) : String(""), hexColor(n > 2 ? p[2] : ""), 0};
++    nCats++;
+   }
++  f.close();
+   goodboyIdx = -1;
+   for (int i = 0; i < nCats; i++) if (cats[i].id == "goodboy") goodboyIdx = i;
+-  f = SD.open(F_CATALOG, FILE_READ);
+-  if (f) {
+-    while (f.available()) {
+-      String l = readLine(f);
+-      if (!l.length() || l[0] == '#') continue;
+-      String p[3];
+-      if (splitTabs(l, p, 3) < 3) continue;
+-      for (int i = 0; i < nCats; i++) if (cats[i].id == p[1]) { cats[i].count++; nArticles++; break; }
+-    }
+-    f.close();
+-  }
+-}
+-
+-static void loadCategoryList(int ci) {
+-  list.clear();
+-  File f = SD.open(F_CATALOG, FILE_READ);
+-  if (!f) return;
+-  while (f.available() && list.size() < MAX_ARTICLES) {
++  f = SD.open(langPath(F_CATALOG), FILE_READ);
++  if (!f) return false;
++  while (f.available() && catalog.size() < MAX_ARTICLES) {
+     String l = readLine(f);
+     if (!l.length() || l[0] == '#') continue;
+     String p[3];
+     if (splitTabs(l, p, 3) < 3) continue;
+-    if (p[1] == cats[ci].id) list.push_back({p[0], asciiOnly(p[2]), ""});
++    for (int i = 0; i < nCats; i++)
++      if (cats[i].id == p[1]) { cats[i].count++; nArticles++; catalog.push_back({p[0], asciiOnly(p[2]), (uint8_t)i}); break; }
+   }
++  bool complete = f.position() >= f.size() || catalog.size() >= MAX_ARTICLES;
+   f.close();
++  return complete && nCats > 0;
++}
++
++static void loadCatalog() {
++  for (int attempt = 0; attempt < 3; attempt++) {
++    if (readCatalogOnce()) return;
++    sdRecover();
++  }
++}
++
++static void loadCategoryList(int ci) {
++  if (catalog.empty()) loadCatalog();
++  list.clear();
++  for (const CatEntry &e : catalog)
++    if (e.cat == ci) list.push_back({e.id, e.title, ""});
+ }
+ 
+ static void loadLibraryList() {
+@@ -618,7 +650,7 @@ static void openArticle(const Entry &e) {
+   btns.clear();
+   drawHeader(e.title, true);
+   showLoading("Loading...");
+-  String path = String(D_ARTICLES) + e.id + ".md";
++  String path = langPath(String(D_ARTICLES) + e.id + ".md");
+   if (!doc.load(path.c_str(), true)) {
+     showLoading("Could not open this article.");
+   } else {
+@@ -700,7 +732,7 @@ static void drawWifi() {
+   lastClients = webClientCount();
+ }
+ 
+-static int settingRowH() { return (SCR_W < 300) ? 32 : 48; }
++static int settingRowH() { return (SCR_W < 300) ? 28 : 46; }
+ 
+ static void drawSettingRow(int y, const char *name, const String &value) {
+   int rh = settingRowH();
+@@ -744,6 +776,10 @@ static void drawSettings() {
+   y += rowStep;
+ #endif
+ 
++  drawSettingRow(y, "Language / Langue", "");
++  addBtn(SCR_W - btnW - 6, y + 2, btnW, btnH, B_LANG, gFr ? "FR" : "EN");
++  y += rowStep;
++
+   drawSettingRow(y, "Touch calibration", "");
+   addBtn(SCR_W - btnW - 6, y + 2, btnW, btnH, B_CALIB, "Redo");
+   y += rowStep;
+@@ -761,13 +797,13 @@ static void drawSettings() {
+   int shownCats = nCats - (goodboyIdx >= 0 ? 1 : 0);
+   tft.drawString("Survival Wiki " FW_VERSION " (" BOARD_NAME ")", 12, y);
+   tft.drawString(String(nArticles) + " articles in " + shownCats + " categories", 12, y + lineH);
+-  tft.drawString("SD card: " + String(usedMB) + " MB used of " + totalMB + " MB", 12, y + lineH * 2);
++  if (SCR_W >= 300) tft.drawString("SD card: " + String(usedMB) + " MB used of " + totalMB + " MB", 12, y + lineH * 2);
+   if (gpsPresent()) {
+     GpsFix g = gpsGet();
+     String gl = g.sentences == 0 ? String("GPS: no data (check wiring)")
+               : g.valid ? "GPS: " + String(g.lat, 5) + ", " + String(g.lon, 5) + (g.phone ? String(" (phone)") : " (" + String(g.sats) + " sats)")
+               : "GPS: searching, " + String(g.sats) + " sats";
+-    tft.drawString(gl, 12, y + lineH * 3);
++    tft.drawString(gl, 12, y + lineH * (SCR_W < 300 ? 2 : 3));
+   }
+   FootDef f[] = {{B_BACK, "Back", I_LEFT, true}};
+   drawFooter(f, 1);
+@@ -948,7 +984,7 @@ static double geoBearing(double la1, double lo1, double la2, double lo2) {   //
+   return b < 0 ? b + 360 : b;
+ }
+ static String compass8(double b) {
+-  static const char *N[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
++  const char *N[] = {"N", "NE", "E", "SE", "S", gFr ? "SO" : "SW", gFr ? "O" : "W", gFr ? "NO" : "NW"};
+   return N[(int)((b + 22.5) / 45) % 8];
+ }
+ static String metersText(double m) { return m < 1000 ? String((int)m) + " m" : String(m / 1000.0, m < 10000 ? 1 : 0) + " km"; }
+@@ -1349,6 +1385,9 @@ static void drawTriage() {
+   tft.setTextColor(C_TEXT);
+   // wrap the question on word boundaries
+   String q = nd.q, line;
++#ifndef LANG_TH
++  q = frTr(nd.q);
++#endif
+   int y = CONTENT_Y + 8, lines = 0;
+   while (q.length() && lines < 3) {
+     int sp = q.indexOf(' ');
+@@ -1371,7 +1410,7 @@ static void drawTriage() {
+ }
+ 
+ static String triTitle(const String &id) {
+-  File f = SD.open(F_CATALOG, FILE_READ);
++  File f = SD.open(langPath(F_CATALOG), FILE_READ);
+   String title = id;
+   if (!f) return title;
+   while (f.available()) {
+@@ -1411,7 +1450,7 @@ static String wpInfo(const Waypoint &w) {
+     snprintf(b, sizeof(b), "%s  %.4f, %.4f", w.name, w.lat, w.lon);
+   } else {
+     double d = geoDistM(g.lat, g.lon, w.lat, w.lon), br = geoBearing(g.lat, g.lon, w.lat, w.lon);
+-    static const char *DIR[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
++    const char *DIR[] = {"N", "NE", "E", "SE", "S", gFr ? "SO" : "SW", gFr ? "O" : "W", gFr ? "NO" : "NW"};
+     const char *dir = DIR[((int)((br + 22.5) / 45.0)) & 7];
+     if (d < 1000) snprintf(b, sizeof(b), "%s  %d m %s", w.name, (int)d, dir);
+     else snprintf(b, sizeof(b), "%s  %.1f km %s", w.name, d / 1000.0, dir);
+@@ -1503,7 +1542,7 @@ static String fmtDistImp(double m) {
+   return String(b);
+ }
+ static const char *cardinal(double deg) {
+-  static const char *D[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
++  const char *D[] = {"N", "NE", "E", "SE", "S", gFr ? "SO" : "SW", gFr ? "O" : "W", gFr ? "NO" : "NW"};
+   return D[((int)((deg + 22.5) / 45.0)) & 7];
+ }
+ 
+@@ -2052,7 +2091,7 @@ static bool loadTouchCal() {
+ }
+ #else
+ static void touchBegin() {}
+-static bool touchRead(uint16_t *x, uint16_t *y) { return tft.getTouch(x, y, 500); }
++static bool touchRead(uint16_t *x, uint16_t *y) { return tft.getTouch(x, y, 350); }
+ static bool touchHeld() { return tft.getTouchRawZ() > 500; }
+ static bool loadTouchCal() {
+   uint16_t cal[5];
+@@ -2081,7 +2120,7 @@ static bool startSD() {
+   if (sdUp) return true;
+   sdSPI.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
+   for (int i = 0; i < 3; i++) {
+-    if (SD.begin(PIN_SD_CS, sdSPI, 20000000)) { sdUp = true; l10nBegin(); return true; }
++    if (sdMount()) { sdUp = true; l10nBegin(); return true; }
+     delay(200);
+   }
+   return false;
+@@ -2251,6 +2290,7 @@ static void saveBackup() {
+   f.printf("bright=%u\n", brightness);
+   f.printf("tmo=%u\n", timeoutIdx);
+   f.printf("inv=%d\n", invertColors ? 1 : 0);
++  f.printf("fr=%d\n", gFr ? 1 : 0);
+   f.printf("wifi=%d\n", wifiOn ? 1 : 0);
+   f.printf("night=%d\n", nightAuto ? 1 : 0);
+   f.printf("mesh=%d\n", meshEnabled ? 1 : 0);
+@@ -2275,6 +2315,7 @@ static void restoreBackup() {
+     if (l.isEmpty() || l[0] == '#' || eq < 0) continue;
+     String k = l.substring(0, eq), v = l.substring(eq + 1);
+     if (k == "bright") prefs.putUChar("bright", constrain(v.toInt(), 20, 255));
++    else if (k == "fr") prefs.putBool("fr", v.toInt() != 0);
+     else if (k == "tmo") prefs.putUChar("tmo", v.toInt() % 5);
+     else if (k == "inv") prefs.putBool("inv", v.toInt() != 0);
+     else if (k == "wifi") prefs.putBool("wifi", v.toInt() != 0);
+@@ -2342,7 +2383,7 @@ static void onButton(uint16_t id) {
+   if (id >= B_TRI_BASE && id < B_TRI_BASE + 5) { triPick(id - B_TRI_BASE); return; }
+   if (id >= B_QUICK_BASE && id < B_QUICK_BASE + 10) {  // quick message
+     static const char *QUICK[] = {"OK", "Need help", "Heading out", "At camp", "Water found", "Come to me"};
+-    if (id - B_QUICK_BASE < 6) meshSend(QUICK[id - B_QUICK_BASE]);
++    if (id - B_QUICK_BASE < 6) meshSend(gFr ? frTr(QUICK[id - B_QUICK_BASE]).c_str() : QUICK[id - B_QUICK_BASE]);
+     screen = SC_MESH;
+     redraw();
+     return;
+@@ -2510,6 +2551,7 @@ static void onButton(uint16_t id) {
+     case B_BRIGHT_UP: brightness = min(255, brightness + 30); setBacklight(nightNow ? min<int>(brightness, 25) : brightness); prefs.putUChar("bright", brightness); saveBackup(); redraw(); break;
+     case B_TIMEOUT: timeoutIdx = (timeoutIdx + 1) % 5; prefs.putUChar("tmo", timeoutIdx); saveBackup(); redraw(); break;
+     case B_INVERT: invertColors = !invertColors; tft.invertDisplay(invertColors); prefs.putBool("inv", invertColors); saveBackup(); redraw(); break;
++    case B_LANG: gFr = !gFr; prefs.putBool("fr", gFr); loadCatalog(); saveBackup(); redraw(); break;
+     case B_CALIB: calibrateTouch(); saveBackup(); redraw(); break;
+     case B_RETRY: startup(); break;
+   }
+@@ -2581,6 +2623,7 @@ void setup() {
+     if (!prefs.isKey("bright")) prefs.putUChar("bright", 200);
+   }
+   brightness = prefs.getUChar("bright", 200);
++  gFr = prefs.getBool("fr", false);
+   timeoutIdx = prefs.getUChar("tmo", 2) % 5;
+   invertColors = prefs.getBool("inv", false);
+   wifiOn = prefs.getBool("wifi", true);
+diff --git a/firmware/src/mappage.h b/firmware/src/mappage.h
+index b0fc0c9..4e5a3f2 100644
+--- a/firmware/src/mappage.h
++++ b/firmware/src/mappage.h
+@@ -27,18 +27,25 @@ footer{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line);ba
+ footer button{flex:1;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 4px;font-size:.95rem}
+ footer button.on{background:var(--acc);color:#111;border-color:var(--acc)}
+ </style></head><body>
+-<header><b>&#128506; Map</b><a href="/mesh">Chat</a><a href="/tools">Tools</a><a class="r" href="/">Wiki</a></header>
++<header><b>&#128506; Map</b><a href="/mesh">Chat</a><a href="/tools">Tools</a><a class="r" href="/">Wiki</a><button type="button" id="langBtn" style="background:none;border:1px solid currentColor;border-radius:8px;color:inherit;padding:2px 10px;font:700 14px system-ui">FR</button></header>
+ <div id="view"><div id="layer"></div><div id="cross"></div><div id="info"></div><div id="msg"></div></div>
+ <footer>
+ <button id="zo">&minus;</button><button id="zi">+</button>
+ <button id="loc">&#128205; My GPS</button><button id="set">Set my spot</button><button id="share">&#128225; Share GPS</button>
+ </footer>
+ <script>
++var L10N={"Map":"Carte","Chat":"Messages","Tools":"Outils","My GPS":"Mon GPS","Set my spot":"Me placer","Share GPS":"Partager GPS","Sharing":"Partage actif","Tap the map where you are.":"Touchez la carte à votre emplacement.","Your spot is set.":"Position enregistrée.","Opening the secure page. Your phone will warn about the certificate: choose Advanced, then Continue. You only do this once.":"Ouverture de la page sécurisée. Au message sur le certificat, choisissez Avancé puis Continuer (une seule fois).","This browser can not give a location. Use \"Set my spot\" instead.":"Ce navigateur ne fournit pas la position. Utilisez « Me placer ».","This browser can not give a location.":"Ce navigateur ne fournit pas la position.","Asking the phone for its location...":"Demande de la position au téléphone...","Asking the phone for its location. Keep this page open while sharing.":"Demande de la position. Gardez cette page ouverte pendant le partage.","Stopped sharing.":"Partage arrêté.","The phone would not share its location (":"Le téléphone refuse de partager sa position (","blocked":"bloqué","). Check the phone allows location for the browser. You can also use \"Set my spot\" and tap the map.":"). Autorisez la localisation pour le navigateur, ou utilisez « Me placer ».","No maps on the SD card":"Aucune carte sur la carte SD","No maps found. Make them with scripts/get-map-tiles.ps1 and copy the maps folder to the card.":"Aucune carte trouvée. Créez-les avec scripts/get-map-tiles.ps1 puis copiez le dossier maps."};
++var LANG=(function(){var m=location.search.match(/[?&]lang=(fr|en)/),s=null;try{if(m)localStorage.setItem('lang',m[1]);s=localStorage.getItem('lang')}catch(e){}return window.OFFLINE_LANG||(m&&m[1])||s||(/^fr/i.test(navigator.language)?'fr':'en')})();
++function tr(s){return LANG==='fr'&&L10N[s]||s}
++function trDom(){document.documentElement.lang=LANG;var w=document.createTreeWalker(document.body,4),n;while((n=w.nextNode())){if(/^(SCRIPT|STYLE)$/.test(n.parentNode.nodeName))continue;var m=n.nodeValue.match(/^([^A-Za-z]*)([\s\S]*?)(\s*)$/);if(m&&tr(m[2])!==m[2])n.nodeValue=m[1]+tr(m[2])+m[3]}
++[].forEach.call(document.querySelectorAll('[placeholder],[aria-label]'),function(e){['placeholder','aria-label'].forEach(function(a){var v=e.getAttribute(a);if(v)e.setAttribute(a,tr(v))})});
++var b=document.getElementById('langBtn');if(b){b.textContent=LANG==='fr'?'EN':'FR';if(window.OFFLINE_LANG)b.style.display='none';b.onclick=function(){var l=LANG==='fr'?'en':'fr';try{localStorage.setItem('lang',l)}catch(e){}location.href=location.pathname+'?lang='+l+location.hash}}}
++trDom();
+ var T=256,z=13,zmin=8,zmax=16,cx=0,cy=0,me=null,setting=false;
+ var view=document.getElementById('view'),layer=document.getElementById('layer'),info=document.getElementById('info'),msg=document.getElementById('msg');
+ function wp(lat,lon,zz){var n=T*Math.pow(2,zz),r=lat*Math.PI/180;return{x:(lon+180)/360*n,y:(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n}}
+ function ll(x,y,zz){var n=T*Math.pow(2,zz);return{lon:x/n*360-180,lat:Math.atan(Math.sinh(Math.PI*(1-2*y/n)))*180/Math.PI}}
+-function say(t){msg.textContent=t;msg.style.display=t?'block':'none';if(t)setTimeout(function(){msg.style.display='none'},7000)}
++function say(t){t=tr(t);msg.textContent=t;msg.style.display=t?'block':'none';if(t)setTimeout(function(){msg.style.display='none'},7000)}
+ // The board serves only a few connections at a time, so load tiles three at a time and retry any that fail.
+ var queue=[],gen=0,busy=0;
+ function fetchTile(im,g,tries){
+@@ -88,12 +95,12 @@ document.getElementById('loc').onclick=function(){
+   if(!navigator.geolocation){say('This browser can not give a location. Use "Set my spot" instead.');return}
+   say('Asking the phone for its location...');
+   navigator.geolocation.getCurrentPosition(function(p){me={lat:p.coords.latitude,lon:p.coords.longitude};var w=wp(me.lat,me.lon,z);cx=w.x;cy=w.y;say('');draw()},
+-    function(e){say('The phone would not share its location ('+(e&&e.message?e.message:'blocked')+'). Check the phone allows location for the browser. You can also use "Set my spot" and tap the map.')},
++    function(e){say(tr('The phone would not share its location (')+(e&&e.message?e.message:tr('blocked'))+tr('). Check the phone allows location for the browser. You can also use "Set my spot" and tap the map.'))},
+     {enableHighAccuracy:true,timeout:15000})};
+ fetch('/maps/center.txt').then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(t){
+   var a=t.trim().split(/\s+/).map(Number);zmin=a[3];zmax=a[4];z=Math.max(zmin,Math.min(zmax,a[2]));var w=wp(a[0],a[1],z);cx=w.x;cy=w.y;draw();
+   if(location.search.indexOf('gps=1')>=0)document.getElementById('loc').onclick()   // we were sent here to ask for the location
+-}).catch(function(){info.textContent='No maps on the SD card';say('No maps found. Make them with scripts/get-map-tiles.ps1 and copy the maps folder to the card.')});
++}).catch(function(){info.textContent=tr('No maps on the SD card');say('No maps found. Make them with scripts/get-map-tiles.ps1 and copy the maps folder to the card.')});
+ // Share this phone's GPS with the board: the board then uses it for its own map dot, radar and mesh position sharing.
+ var watchId=null,lastSend=0,lastPos=null,keep=null,wake=null;
+ function sendPos(p,force){
+@@ -103,7 +110,7 @@ function sendPos(p,force){
+ function toggleShare(){
+   var b=document.getElementById('share');
+   if(watchId!==null){navigator.geolocation.clearWatch(watchId);watchId=null;clearInterval(keep);if(wake){try{wake.release()}catch(e){}wake=null}
+-    b.className='';b.innerHTML='&#128225; Share GPS';say('Stopped sharing.');return}
++    b.className='';b.innerHTML='&#128225; '+tr('Share GPS');say('Stopped sharing.');return}
+   if(location.protocol==='http:'){
+     say('Opening the secure page. Your phone will warn about the certificate: choose Advanced, then Continue. You only do this once.');
+     setTimeout(function(){location.href='https://'+location.hostname+'/map?share=1'},2500);return}
+@@ -111,9 +118,9 @@ function toggleShare(){
+   say('Asking the phone for its location. Keep this page open while sharing.');
+   watchId=navigator.geolocation.watchPosition(function(p){
+     me={lat:p.coords.latitude,lon:p.coords.longitude};sendPos(p,false);
+-    var b2=document.getElementById('share');b2.className='on';b2.innerHTML='&#128225; Sharing';
++    var b2=document.getElementById('share');b2.className='on';b2.innerHTML='&#128225; '+tr('Sharing');
+     say('');draw()},
+-    function(e){say('The phone would not share its location ('+(e&&e.message?e.message:'blocked')+').');if(watchId!==null){navigator.geolocation.clearWatch(watchId);watchId=null}},
++    function(e){say(tr('The phone would not share its location (')+(e&&e.message?e.message:tr('blocked'))+').');if(watchId!==null){navigator.geolocation.clearWatch(watchId);watchId=null}},
+     {enableHighAccuracy:true,maximumAge:5000,timeout:20000});
+   keep=setInterval(function(){if(lastPos)sendPos(lastPos,true)},15000);   // the board forgets a position after 45 s
+   if(navigator.wakeLock){navigator.wakeLock.request('screen').then(function(w){wake=w}).catch(function(){})}
+diff --git a/firmware/src/meshpage.h b/firmware/src/meshpage.h
+index 858bd74..e4bf786 100644
+--- a/firmware/src/meshpage.h
++++ b/firmware/src/meshpage.h
+@@ -32,7 +32,7 @@ input{background:var(--bg);color:var(--text);border:1px solid var(--line);border
+ #name{width:30%}#msg{flex:1}
+ form button{background:var(--acc);color:#111;border:0;border-radius:10px;padding:0 16px;font-weight:700;font-size:1rem}
+ </style></head><body>
+-<header><b>&#128225; Mesh chat</b><span id="st">connecting...</span><a href="/map">Map</a><a href="/">Wiki</a></header>
++<header><b>&#128225; Mesh chat</b><span id="st">connecting...</span><a href="/map">Map</a><a href="/">Wiki</a><button type="button" id="langBtn" style="background:none;border:1px solid currentColor;border-radius:8px;color:inherit;padding:2px 10px;font:700 14px system-ui">FR</button></header>
+ <div id="near"></div>
+ <div id="log"><div id="empty">No messages yet.</div></div>
+ <div id="quick"></div>
+@@ -41,46 +41,53 @@ form button{background:var(--acc);color:#111;border:0;border-radius:10px;padding
+ <input id="msg" maxlength="50" placeholder="Message" aria-label="Message">
+ <button>Send</button></form>
+ <script>
++var L10N={"Mesh chat":"Messagerie Mesh","Map":"Carte","connecting...":"connexion...","No messages yet.":"Aucun message.","Name":"Nom","Your name":"Votre nom","Message":"Message","Send":"Envoyer","now":"à l'instant","you":"vous","Sent":"Envoyé","Heard by ":"Reçu par "," boards":" cartes","on as ":"actif : ","mesh is off on the board":"Mesh désactivé sur la carte","No other boards heard yet":"Aucune autre carte détectée","lost the board":"carte injoignable","Not sent. The mesh may be off, or you are sending too fast.":"Non envoyé. Le Mesh est peut-être désactivé, ou les envois sont trop rapides."};
++var LANG=(function(){var m=location.search.match(/[?&]lang=(fr|en)/),s=null;try{if(m)localStorage.setItem('lang',m[1]);s=localStorage.getItem('lang')}catch(e){}return window.OFFLINE_LANG||(m&&m[1])||s||(/^fr/i.test(navigator.language)?'fr':'en')})();
++function tr(s){return LANG==='fr'&&L10N[s]||s}
++function trDom(){document.documentElement.lang=LANG;var w=document.createTreeWalker(document.body,4),n;while((n=w.nextNode())){if(/^(SCRIPT|STYLE)$/.test(n.parentNode.nodeName))continue;var m=n.nodeValue.match(/^([^A-Za-z]*)([\s\S]*?)(\s*)$/);if(m&&tr(m[2])!==m[2])n.nodeValue=m[1]+tr(m[2])+m[3]}
++[].forEach.call(document.querySelectorAll('[placeholder],[aria-label]'),function(e){['placeholder','aria-label'].forEach(function(a){var v=e.getAttribute(a);if(v)e.setAttribute(a,tr(v))})});
++var b=document.getElementById('langBtn');if(b){b.textContent=LANG==='fr'?'EN':'FR';if(window.OFFLINE_LANG)b.style.display='none';b.onclick=function(){var l=LANG==='fr'?'en':'fr';try{localStorage.setItem('lang',l)}catch(e){}location.href=location.pathname+'?lang='+l+location.hash}}}
++trDom();
+ var seq=0,me='',stEls={},log=document.getElementById('log'),nameEl=document.getElementById('name'),msgEl=document.getElementById('msg');
+-var Q=['OK','Need help','Heading out','At camp','Water found','Come to me'];
++var Q=LANG==='fr'?['OK',"Besoin d'aide",'Je pars','Au camp','Eau trouvee','Rejoins-moi']:['OK','Need help','Heading out','At camp','Water found','Come to me'];
+ function ls(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
+ me=ls('meshName')||'Phone'+Math.floor(Math.random()*90+10);nameEl.value=me;
+ nameEl.onchange=function(){me=nameEl.value.replace(/[^\w .-]/g,'').trim()||'Phone';nameEl.value=me;ls('meshName',me)};
+-function ago(s){return s<60?'now':s<3600?Math.floor(s/60)+'m ago':Math.floor(s/3600)+'h ago'}
++function ago(s){return s<60?tr('now'):LANG==='fr'?'il y a '+(s<3600?Math.floor(s/60)+' min':Math.floor(s/3600)+' h'):s<3600?Math.floor(s/60)+'m ago':Math.floor(s/3600)+'h ago'}
+ function add(m){
+   var e=document.getElementById('empty');if(e)e.remove();
+   var d=document.createElement('div');d.className='m'+(m.f===me?' me':'');
+-  var s=document.createElement('small');s.textContent=(m.f===me?'you':m.f)+' \u00b7 '+ago(m.a);
++  var s=document.createElement('small');s.textContent=(m.f===me?tr('you'):m.f)+' \u00b7 '+ago(m.a);
+   var t=document.createElement('div');t.textContent=m.t;d.appendChild(s);d.appendChild(t);
+-  if(m.f===me){var k=document.createElement('div');k.className='st';k.textContent='Sent';d.appendChild(k);stEls[m.n]=k}
++  if(m.f===me){var k=document.createElement('div');k.className='st';k.textContent=tr('Sent');d.appendChild(k);stEls[m.n]=k}
+   log.appendChild(d);
+ }
+ function heard(a){   // like "Read" on a phone: Sent, then Heard by 2
+   var k=stEls[a.n];if(!k)return;
+-  if(a.c>0){k.className='st ok';k.textContent='Heard by '+(a.c>a.k.length?a.c+' boards':a.k.join(', '))}
+-  else{k.className='st';k.textContent='Sent'}
++  if(a.c>0){k.className='st ok';k.textContent=tr('Heard by ')+(a.c>a.k.length?a.c+tr(' boards'):a.k.join(', '))}
++  else{k.className='st';k.textContent=tr('Sent')}
+ }
+ function bars(r){return r>=-55?'\u2582\u2584\u2586\u2588':r>=-65?'\u2582\u2584\u2586':r>=-75?'\u2582\u2584':r>=-85?'\u2582':''}
+ function poll(){
+   fetch('/api/mesh?since='+seq).then(function(r){return r.json()}).then(function(j){
+-    document.getElementById('st').textContent=j.on?('on as '+j.name):'mesh is off on the board';
++    document.getElementById('st').textContent=j.on?(tr('on as ')+j.name):tr('mesh is off on the board');
+     if(j.seq<seq){log.innerHTML='';stEls={};seq=0}
+     var atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<60;
+     j.msgs.forEach(function(m){if(m.n>seq){add(m);seq=m.n}});
+     j.acks.forEach(heard);
+     if(atEnd)log.scrollTop=log.scrollHeight;
+     var n=document.getElementById('near');n.innerHTML='';
+-    if(!j.peers.length){n.textContent=j.on?'No other boards heard yet':''}
++    if(!j.peers.length){n.textContent=j.on?tr('No other boards heard yet'):''}
+     j.peers.forEach(function(p){var s=document.createElement('span'),b=document.createElement('b');b.textContent=p.n;
+       s.appendChild(b);s.appendChild(document.createTextNode(' '+bars(p.r)+(p.d>0?' ~'+p.d+' m':'')));n.appendChild(s)});
+-  }).catch(function(){document.getElementById('st').textContent='lost the board'});
++  }).catch(function(){document.getElementById('st').textContent=tr('lost the board')});
+ }
+ function send(t){
+   t=t.trim();if(!t)return;
+   nameEl.onchange();
+   fetch('/api/mesh/send',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+     body:'from='+encodeURIComponent(me)+'&text='+encodeURIComponent(t)}).then(function(r){return r.json()}).then(function(j){
+-    if(!j.ok)alert('Not sent. The mesh may be off, or you are sending too fast.');setTimeout(poll,900)});
++    if(!j.ok)alert(tr('Not sent. The mesh may be off, or you are sending too fast.'));setTimeout(poll,900)});
+ }
+ document.getElementById('f').onsubmit=function(e){e.preventDefault();send(msgEl.value);msgEl.value=''};
+ Q.forEach(function(q){var b=document.createElement('button');b.textContent=q;b.onclick=function(){send(q)};document.getElementById('quick').appendChild(b)});
+diff --git a/firmware/src/toolspage.h b/firmware/src/toolspage.h
+index ea588f4..92eca5a 100644
+--- a/firmware/src/toolspage.h
++++ b/firmware/src/toolspage.h
+@@ -30,7 +30,7 @@ button.alt{background:var(--card);color:var(--text);border:1px solid var(--line)
+ table{margin:8px auto;border-collapse:collapse}td{padding:4px 12px;text-align:left}td:first-child{color:var(--muted)}
+ input[type=range]{width:90%}
+ </style></head><body>
+-<header><b>&#129517; Phone tools</b><a href="/map">Map</a><a class="r" href="/">Wiki</a></header>
++<header><b>&#129517; Phone tools</b><a href="/map">Map</a><a class="r" href="/">Wiki</a><button type="button" id="langBtn" style="background:none;border:1px solid currentColor;border-radius:8px;color:inherit;padding:2px 10px;font:700 14px system-ui">FR</button></header>
+ <nav><button data-t="compass" class="on">Compass</button><button data-t="sun">Sun</button><button data-t="level">Level</button><button data-t="cam">Camera</button></nav>
+ <div id="warn" class="warn"></div>
+ 
+@@ -41,7 +41,7 @@ input[type=range]{width:90%}
+  <text y="-72" text-anchor="middle" fill="#ff8a1f" font-size="22" font-weight="700">N</text>
+  <text x="76" y="8" text-anchor="middle" fill="#d5dfea" font-size="18">E</text>
+  <text y="86" text-anchor="middle" fill="#d5dfea" font-size="18">S</text>
+- <text x="-76" y="8" text-anchor="middle" fill="#d5dfea" font-size="18">W</text>
++ <text x="-76" y="8" text-anchor="middle" fill="#d5dfea" font-size="18" id="west">W</text>
+  <circle id="sunDot" r="7" cx="0" cy="-90" fill="#ffd34d" style="display:none"/></g>
+  <polygon points="0,-104 -9,-86 9,-86" fill="#e11d48"/>
+  <circle r="3" fill="#d5dfea"/>
+@@ -77,9 +77,16 @@ input[type=range]{width:90%}
+ </section>
+ 
+ <script>
++var L10N={"Phone tools":"Outils du téléphone","Map":"Carte","Compass":"Boussole","Sun":"Soleil","Level":"Niveau","Camera":"Caméra","Hold the phone flat.":"Tenez le téléphone à plat.","Start compass":"Lancer la boussole","This shows":"Ceci indique le","magnetic north":"nord magnétique",", the way a compass needle points. True north can be a few degrees off depending on where you are. Keep the phone away from metal, magnets and speakers. If it drifts, wave the phone in a figure 8 to calibrate.":", comme une aiguille de boussole. Le nord géographique peut différer de quelques degrés selon le lieu. Éloignez le téléphone du métal, des aimants et des haut-parleurs. S'il dérive, décrivez un 8 pour le calibrer.","Needs your location to work out where the sun is.":"Votre position est nécessaire pour situer le soleil.","Find the sun":"Trouver le soleil","Line the compass up with the sun's direction (the yellow dot on the Compass tab) and you know the compass is pointing the right way. The sunrise and sunset times are worked out on the phone with no internet.":"Comparez avec la direction du soleil (point jaune dans l'onglet Boussole) pour vérifier la boussole. Les heures de lever et de coucher sont calculées sur le téléphone, sans Internet.","Lay the phone flat on a surface, or stand it on its long edge to read a slope.":"Posez le téléphone à plat, ou sur la tranche pour mesurer une pente.","Start level":"Lancer le niveau","Handy for checking a flat spot for a shelter or tent, or the slope of a hill. The angle is from level (0 degrees).":"Utile pour vérifier l'emplacement d'un abri ou la pente d'une colline. L'angle est mesuré depuis l'horizontale.","A magnifier for small things: a splinter, a tick, tiny print.":"Une loupe : écharde, tique, petits caractères.","Start camera":"Lancer la caméra","Light on":"Allumer la lampe","Light off":"Éteindre la lampe","The picture stays on your phone. Nothing is saved or sent. Not every phone lets a web page switch on the light (iPhones do not).":"L'image reste sur le téléphone, rien n'est enregistré ni envoyé. Certains téléphones (dont l'iPhone) ne permettent pas d'allumer la lampe.","Your phone only gives web pages the compass, camera and location on a secure page. Tap \"Start\" and it will open the secure version. Your phone warns about the certificate once: choose Advanced, then Continue.":"Boussole, caméra et position exigent une page sécurisée. Touchez un bouton « Lancer » pour l'ouvrir. Le téléphone affiche un avertissement de certificat : choisissez Avancé, puis Continuer.","Magnetic north is at the top of the dial.":"Le nord magnétique est indiqué sur le cadran.","The phone did not allow motion and compass access.":"Le téléphone a refusé l'accès à la boussole.","Could not start the compass: ":"Impossible de lancer la boussole : ","This browser has no compass sensor.":"Aucune boussole disponible dans ce navigateur.","The sun is ":"Le soleil est à ","° above the horizon.":"° au-dessus de l'horizon.","The sun is below the horizon.":"Le soleil est sous l'horizon.","Sunrise":"Lever","Sunset":"Coucher","none today":"aucun aujourd'hui","Position":"Position","This browser can not give a location.":"Ce navigateur ne fournit pas la position.","Asking the phone for its location...":"Demande de la position au téléphone...","The phone would not share its location (":"Le téléphone refuse de partager sa position (","blocked":"bloqué","This browser can not open the camera.":"Ce navigateur ne peut pas ouvrir la caméra.","Could not open the camera (":"Impossible d'ouvrir la caméra (","). Check the phone allows camera access for the browser.":"). Autorisez la caméra pour le navigateur.","This phone would not switch the light on.":"Ce téléphone ne peut pas allumer la lampe."};
++var LANG=(function(){var m=location.search.match(/[?&]lang=(fr|en)/),s=null;try{if(m)localStorage.setItem('lang',m[1]);s=localStorage.getItem('lang')}catch(e){}return window.OFFLINE_LANG||(m&&m[1])||s||(/^fr/i.test(navigator.language)?'fr':'en')})();
++function tr(s){return LANG==='fr'&&L10N[s]||s}
++function trDom(){document.documentElement.lang=LANG;var w=document.createTreeWalker(document.body,4),n;while((n=w.nextNode())){if(/^(SCRIPT|STYLE)$/.test(n.parentNode.nodeName))continue;var m=n.nodeValue.match(/^([^A-Za-z]*)([\s\S]*?)(\s*)$/);if(m&&tr(m[2])!==m[2])n.nodeValue=m[1]+tr(m[2])+m[3]}
++[].forEach.call(document.querySelectorAll('[placeholder],[aria-label]'),function(e){['placeholder','aria-label'].forEach(function(a){var v=e.getAttribute(a);if(v)e.setAttribute(a,tr(v))})});
++var b=document.getElementById('langBtn');if(b){b.textContent=LANG==='fr'?'EN':'FR';if(window.OFFLINE_LANG)b.style.display='none';b.onclick=function(){var l=LANG==='fr'?'en':'fr';try{localStorage.setItem('lang',l)}catch(e){}location.href=location.pathname+'?lang='+l+location.hash}}}
++trDom();
+ var $=function(i){return document.getElementById(i)};
+ var warn=$('warn');
+-function say(t){warn.textContent=t;warn.style.display=t?'block':'none'}
++function say(t){t=tr(t);warn.textContent=t;warn.style.display=t?'block':'none'}
+ if(location.protocol==='http:'){
+   say('Your phone only gives web pages the compass, camera and location on a secure page. Tap "Start" and it will open the secure version. Your phone warns about the certificate once: choose Advanced, then Continue.');
+ }
+@@ -88,11 +95,12 @@ var tabs=document.querySelectorAll('nav button'),secs=document.querySelectorAll(
+ function show(n){tabs.forEach(function(b){b.className=b.dataset.t===n?'on':''});secs.forEach(function(s){s.className=s.id===n?'on':''});location.hash=n}
+ tabs.forEach(function(b){b.onclick=function(){show(b.dataset.t)}});
+ if(location.hash.length>1&&$(location.hash.slice(1)))show(location.hash.slice(1));
++if(LANG==='fr')$('west').textContent='O';
+ // ---- compass dial ticks
+ (function(){var g=$('ticks'),s='';for(var a=0;a<360;a+=10){var r=a%90===0?0:(a%30===0?8:4);var x1=Math.sin(a*Math.PI/180),y1=-Math.cos(a*Math.PI/180);
+   if(a%90)s+='<line x1="'+(x1*92).toFixed(1)+'" y1="'+(y1*92).toFixed(1)+'" x2="'+(x1*(96-r)).toFixed(1)+'" y2="'+(y1*(96-r)).toFixed(1)+'" stroke="#8da0b4" stroke-width="'+(a%30?1:2)+'"/>'}g.innerHTML=s})();
+ var heading=null,oriOn=false,tiltB=0,tiltG=0;
+-var DIRS=['N','NE','E','SE','S','SW','W','NW'];
++var DIRS=LANG==='fr'?['N','NE','E','SE','S','SO','O','NO']:['N','NE','E','SE','S','SW','W','NW'];
+ function onOri(e){
+   var h=null;
+   if(e.webkitCompassHeading!=null)h=e.webkitCompassHeading;
+@@ -101,7 +109,7 @@ function onOri(e){
+   if(h!==null){
+     if(heading===null)heading=h;else{var d=((h-heading+540)%360)-180;heading=(heading+d*0.25+360)%360}   // smooth the jitter
+     $('hdg').textContent=Math.round(heading)+'° '+DIRS[Math.round(heading/45)%8];
+-    $('hdgSub').textContent='Magnetic north is at the top of the dial.';
++    $('hdgSub').textContent=tr('Magnetic north is at the top of the dial.');
+     $('ring').setAttribute('transform','rotate('+(-heading).toFixed(1)+')');
+   }
+   drawLevel();
+@@ -112,7 +120,7 @@ function startOri(cb){
+     if(!oriOn){oriOn=true;window.addEventListener('deviceorientationabsolute',onOri,true);window.addEventListener('deviceorientation',onOri,true)}
+     say('');if(cb)cb()};
+   if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){
+-    DeviceOrientationEvent.requestPermission().then(function(r){if(r==='granted')go();else say('The phone did not allow motion and compass access.')}).catch(function(e){say('Could not start the compass: '+e)})
++    DeviceOrientationEvent.requestPermission().then(function(r){if(r==='granted')go();else say('The phone did not allow motion and compass access.')}).catch(function(e){say(tr('Could not start the compass: ')+e)})
+   }else if(typeof DeviceOrientationEvent!=='undefined')go();
+   else say('This browser has no compass sensor.');
+ }
+@@ -147,8 +155,8 @@ var sunLL=null;
+ function showSun(){
+   if(!sunLL)return;var s=sunPos(Date.now(),sunLL.lat,sunLL.lon),tm=sunTimes(sunLL.lat,sunLL.lon);
+   $('sunAz').textContent=Math.round(s.az)+'° '+DIRS[Math.round(s.az/45)%8];
+-  $('sunSub').textContent=s.alt>0?'The sun is '+Math.round(s.alt)+'° above the horizon.':'The sun is below the horizon.';
+-  $('sunTab').innerHTML='<tr><td>Sunrise</td><td>'+(tm.rise?hm(tm.rise):'none today')+'</td></tr><tr><td>Sunset</td><td>'+(tm.set?hm(tm.set):'none today')+'</td></tr><tr><td>Position</td><td>'+sunLL.lat.toFixed(3)+', '+sunLL.lon.toFixed(3)+'</td></tr>';
++  $('sunSub').textContent=s.alt>0?tr('The sun is ')+Math.round(s.alt)+tr('° above the horizon.'):tr('The sun is below the horizon.');
++  $('sunTab').innerHTML='<tr><td>'+tr('Sunrise')+'</td><td>'+(tm.rise?hm(tm.rise):tr('none today'))+'</td></tr><tr><td>'+tr('Sunset')+'</td><td>'+(tm.set?hm(tm.set):tr('none today'))+'</td></tr><tr><td>Position</td><td>'+sunLL.lat.toFixed(3)+', '+sunLL.lon.toFixed(3)+'</td></tr>';
+   var dot=$('sunDot');dot.style.display=s.alt>-5?'block':'none';
+   var a=s.az*Math.PI/180;dot.setAttribute('cx',(Math.sin(a)*90).toFixed(1));dot.setAttribute('cy',(-Math.cos(a)*90).toFixed(1));
+ }
+@@ -157,7 +165,7 @@ $('sstart').onclick=function(){
+   if(!navigator.geolocation){say('This browser can not give a location.');return}
+   say('Asking the phone for its location...');
+   navigator.geolocation.getCurrentPosition(function(p){sunLL={lat:p.coords.latitude,lon:p.coords.longitude};say('');showSun();setInterval(showSun,30000);$('sstart').style.display='none'},
+-    function(e){say('The phone would not share its location ('+(e&&e.message?e.message:'blocked')+').')},{enableHighAccuracy:false,timeout:15000,maximumAge:600000});
++    function(e){say(tr('The phone would not share its location (')+(e&&e.message?e.message:tr('blocked'))+').')},{enableHighAccuracy:false,timeout:15000,maximumAge:600000});
+ };
+ // ---- camera: magnifier and light
+ var stream=null,track=null,zoomHW=false;
+@@ -170,7 +178,7 @@ $('camstart').onclick=function(){
+     var z=$('zoom');z.style.display='inline-block';
+     if(c.zoom){zoomHW=true;z.min=c.zoom.min;z.max=Math.min(c.zoom.max,8);z.step=c.zoom.step||0.1;z.value=c.zoom.min}
+     if(c.torch)$('torch').style.display='inline-block';
+-  }).catch(function(e){say('Could not open the camera ('+(e&&e.message?e.message:'blocked')+'). Check the phone allows camera access for the browser.')});
++  }).catch(function(e){say(tr('Could not open the camera (')+(e&&e.message?e.message:tr('blocked'))+tr('). Check the phone allows camera access for the browser.'))});
+ };
+ $('zoom').oninput=function(){
+   var v=parseFloat(this.value);
+@@ -178,5 +186,5 @@ $('zoom').oninput=function(){
+   else $('vid').style.transform='scale('+v+')';
+ };
+ var torchOn=false;
+-$('torch').onclick=function(){torchOn=!torchOn;track.applyConstraints({advanced:[{torch:torchOn}]}).then(function(){$('torch').textContent=torchOn?'Light off':'Light on'}).catch(function(){say('This phone would not switch the light on.')})};
++$('torch').onclick=function(){torchOn=!torchOn;track.applyConstraints({advanced:[{torch:torchOn}]}).then(function(){$('torch').textContent=tr(torchOn?'Light off':'Light on')}).catch(function(){say('This phone would not switch the light on.')})};
+ </script></body></html>)HTML";
+diff --git a/firmware/src/web.cpp b/firmware/src/web.cpp
+index 278cb8f..edf05ef 100644
+--- a/firmware/src/web.cpp
++++ b/firmware/src/web.cpp
+@@ -368,6 +368,7 @@ void webStart(const WifiConfig &cfg) {
+   server.on("/api/mesh/send", HTTP_POST, handleMeshSend);
+   server.serveStatic("/web", SD, "/web", "max-age=86400");
+   server.serveStatic("/wiki", SD, "/wiki", "max-age=3600");
++  server.serveStatic("/fr", SD, "/fr", "max-age=3600");            // French guides
+   server.serveStatic("/library", SD, "/library", "max-age=86400");
+   server.onNotFound(handleNotFound);
+   }
